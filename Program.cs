@@ -11,6 +11,9 @@ using System.Text.Json;
 
 // Load .env before creating the builder
 EnvFileLoader.Load();
+// CreateBuilder already snapshotted env vars; re-add them so plain `.env` keys
+// (e.g. FileStorage__LegacyRoot) reach IConfiguration without a `${...}` placeholder.
+builder.Configuration.AddEnvironmentVariables();
 
 var builder = WebApplication.CreateBuilder(args);
 
