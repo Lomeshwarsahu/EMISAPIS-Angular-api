@@ -656,6 +656,11 @@ namespace EMISAPIS.DTOS
         public string IsActive { get; set; } = "Active"; // Default 'Active'
     }
 
+    public class UpdateMainHeadDto : MainHeadDto
+    {
+        public int MHID { get; set; }
+    }
+
     public class MainHeadResponseDto
     {
         public int MHID { get; set; }
