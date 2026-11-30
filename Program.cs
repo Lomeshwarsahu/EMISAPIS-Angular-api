@@ -13,6 +13,9 @@ using System.Text.Json;
 EnvFileLoader.Load();
 var builder = WebApplication.CreateBuilder(args);
 
+// Re-add env vars so plain `.env` keys reach IConfiguration
+builder.Configuration.AddEnvironmentVariables();
+
 // Expand placeholders after loading environment variables
 EnvPlaceholderResolver.Expand(builder.Configuration);
 

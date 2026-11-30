@@ -5847,9 +5847,6 @@ where p.status in ('Completed', 'Order Placed', 'Partially Received') and bi.PTy
         }
 
 
-
-
-
     }
 
 }
