@@ -5314,7 +5314,6 @@ GROUP BY
         //    }
         //}
 
-        // Old GetMainHeadById removed — superseded by the version below with ORDER BY DESC.
         // 2. Aapka GET Method
         //[HttpGet("GetMainHeads")]
         //public async Task<IActionResult> GetMainHeads()

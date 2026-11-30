@@ -11,7 +11,6 @@ using System.Text.Json;
 
 // Load .env before creating the builder
 EnvFileLoader.Load();
-
 var builder = WebApplication.CreateBuilder(args);
 
 // Re-add env vars so plain `.env` keys reach IConfiguration
