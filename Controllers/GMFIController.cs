@@ -5314,80 +5314,7 @@ GROUP BY
         //    }
         //}
 
-        [HttpGet("GetMainHeadById/{id}")]
-        public async Task<IActionResult> GetMainHeadById(int id)
-        {
-            string connString = _config.GetConnectionString("DefaultConnection");
-
-            using (SqlConnection conn = new SqlConnection(connString))
-            {
-                await conn.OpenAsync();
-                try
-                {
-                    // Agar id == 0 hai toh saara data select hoga, nahi toh sirf specific ID wala
-                    string selectSql = id == 0
-                        ? "SELECT MHID, MainHead_Eng, MainHead_Hindi, IsActive, CreatedDate FROM Mas_MainHead"
-                        : "SELECT MHID, MainHead_Eng, MainHead_Hindi, IsActive, CreatedDate FROM Mas_MainHead WHERE MHID = @MHID";
-
-                    using (SqlCommand cmd = new SqlCommand(selectSql, conn))
-                    {
-                        // Agar id 0 se badi hai tabhi parameter add karenge
-                        if (id > 0)
-                        {
-                            cmd.Parameters.AddWithValue("@MHID", id);
-                        }
-
-                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
-                        {
-                            // Agar id == 0 hai toh List return karenge
-                            if (id == 0)
-                            {
-                                var mainHeadsList = new List<MainHeadResponseDto>();
-                                while (await reader.ReadAsync())
-                                {
-                                    mainHeadsList.Add(new MainHeadResponseDto
-                                    {
-                                        MHID = Convert.ToInt32(reader["MHID"]),
-                                        MainHead_Eng = reader["MainHead_Eng"] != DBNull.Value ? reader["MainHead_Eng"].ToString() : string.Empty,
-                                        MainHead_Hindi = reader["MainHead_Hindi"] != DBNull.Value ? reader["MainHead_Hindi"].ToString() : string.Empty,
-                                        IsActive = reader["IsActive"] != DBNull.Value ? reader["IsActive"].ToString() : string.Empty,
-                                        CreatedDate = reader["CreatedDate"] != DBNull.Value ? Convert.ToDateTime(reader["CreatedDate"]) : null
-                                    });
-                                }
-                                return Ok(mainHeadsList);
-                            }
-                            else
-                            {
-                                // Agar specific ID di gayi hai toh single object return karenge
-                                MainHeadResponseDto mainHead = null;
-                                if (await reader.ReadAsync())
-                                {
-                                    mainHead = new MainHeadResponseDto
-                                    {
-                                        MHID = Convert.ToInt32(reader["MHID"]),
-                                        MainHead_Eng = reader["MainHead_Eng"] != DBNull.Value ? reader["MainHead_Eng"].ToString() : string.Empty,
-                                        MainHead_Hindi = reader["MainHead_Hindi"] != DBNull.Value ? reader["MainHead_Hindi"].ToString() : string.Empty,
-                                        IsActive = reader["IsActive"] != DBNull.Value ? reader["IsActive"].ToString() : string.Empty,
-                                        CreatedDate = reader["CreatedDate"] != DBNull.Value ? Convert.ToDateTime(reader["CreatedDate"]) : null
-                                    };
-                                }
-
-                                if (mainHead == null)
-                                {
-                                    return NotFound(new { message = "Main Head not found for the given ID." });
-                                }
-
-                                return Ok(mainHead);
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    return StatusCode(500, new { message = "Database fetch failed.", error = ex.Message });
-                }
-            }
-        }
+        // Old GetMainHeadById removed — superseded by the version below with ORDER BY DESC.
         // 2. Aapka GET Method
         //[HttpGet("GetMainHeads")]
         //public async Task<IActionResult> GetMainHeads()
@@ -5917,30 +5844,6 @@ where p.status in ('Completed', 'Order Placed', 'Partially Received') and bi.PTy
                         error = ex.Message
                     });
                 }
-            }
-        }
-
-
-
-        [HttpGet("Transliterate")]
-        public async Task<IActionResult> Transliterate([FromQuery] string text)
-        {
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return BadRequest("Text is required");
-            }
-
-            try
-            {
-                using var httpClient = new HttpClient();
-                var googleUrl = $"https://inputtools.google.com/request?itc=hi-t-i0-und&text={Uri.EscapeDataString(text)}&num=1&app=demopage";
-
-                var jsonResponse = await httpClient.GetStringAsync(googleUrl);
-                return Content(jsonResponse, "application/json");
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { message = ex.Message });
             }
         }
 
