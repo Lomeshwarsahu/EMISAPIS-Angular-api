@@ -975,8 +975,9 @@ ORDER BY l.location_name";
                 return BadRequest(new { message = "indentId, userId, itemId and locationId are required." });
             if (req.FacilityIndQty <= 0)
                 return BadRequest(new { message = "Indent qty should be greater than zero." });
-            if (req.ApproxRate <= 0)
-                return BadRequest(new { message = "Price should not be empty." });
+            // Approx rate is optional; blank is saved as 0.
+            if (req.ApproxRate < 0)
+                return BadRequest(new { message = "Approx rate cannot be negative." });
 
             try
             {
