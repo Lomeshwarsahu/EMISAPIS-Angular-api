@@ -28,8 +28,11 @@ namespace EMISAPIS.Helpers
             _amendmentCollection = database.GetCollection<PoAmendmentFile>("POAmendment");
             _priceReagentCollection = database.GetCollection<PoReallocationFile>("PriceRAFile");
             _priceAccessoriesCollection = database.GetCollection<PoReallocationFile>("PriceAccFile");
+<<<<<<< HEAD
             _demoFileCollection = database.GetCollection<PoReallocationFile>("DemoFile");
             _perfCertificateCollection = database.GetCollection<PoReallocationFile>("PerCertificate");
+=======
+>>>>>>> main
         }
 
         public async Task<ReceiptItemFiles?> GetFile(int itemId)
