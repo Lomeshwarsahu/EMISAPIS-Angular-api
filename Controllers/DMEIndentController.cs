@@ -57,32 +57,10 @@ ORDER BY headName";
         }
 
         [HttpPost("budget-heads")]
-        public async Task<IActionResult> CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
+        public IActionResult CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
         {
-            if (req.UserId <= 0)
-                return BadRequest(new { message = "userId is required." });
-            if (string.IsNullOrWhiteSpace(req.HeadNo) || string.IsNullOrWhiteSpace(req.HeadName))
-                return BadRequest(new { message = "Head No and Head Name are required." });
-
-            const string sql = @"
-INSERT INTO dbo.DMEFACHead (headno, headName, user_id)
-VALUES (@HeadNo, @HeadName, @UserId)";
-
-            try
-            {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync();
-                await using var cmd = new SqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("@HeadNo", req.HeadNo.Trim());
-                cmd.Parameters.AddWithValue("@HeadName", req.HeadName.Trim());
-                cmd.Parameters.AddWithValue("@UserId", req.UserId);
-                await cmd.ExecuteNonQueryAsync();
-                return Ok(new { message = "Budget Head Saved Successfully." });
-            }
-            catch (SqlException ex)
-            {
-                return StatusCode(500, new { message = "Error saving budget head.", detail = ex.Message });
-            }
+            // Budget heads are created only by Finance (Main Fund Head Entry).
+            return StatusCode(403, new { message = "Budget heads are created by Finance only." });
         }
 
         [HttpGet("facility-indents")]
@@ -149,47 +127,10 @@ ORDER BY a.indentdate DESC";
         }
 
         [HttpPost("facility-indents")]
-        public async Task<IActionResult> CreateFacilityIndent([FromBody] CreateFacilityIndentRequest req)
+        public IActionResult CreateFacilityIndent([FromBody] CreateFacilityIndentRequest req)
         {
-            if (req.UserId <= 0)
-                return BadRequest(new { message = "userId is required." });
-            if (req.BudgetId <= 0 || req.FinancialYearId <= 0)
-                return BadRequest(new { message = "Budget and Financial Year are required." });
-            if (string.IsNullOrWhiteSpace(req.IndentDate) || string.IsNullOrWhiteSpace(req.AsDate))
-                return BadRequest(new { message = "Indent Date and AS Date are required." });
-
-            if (!TryParseLegacyDate(req.IndentDate, out var indentDt))
-                return BadRequest(new { message = "Invalid Indent Date. Use dd/MM/yyyy." });
-            if (!TryParseLegacyDate(req.AsDate, out var asDt))
-                return BadRequest(new { message = "Invalid AS Date. Use dd/MM/yyyy." });
-
-            if (indentDt.Date > DateTime.Today)
-                return BadRequest(new { message = "Indent Date cannot be greater than Today." });
-
-            const string sql = @"
-INSERT INTO dbo.mas_indentfacility
-    (BUDGETID, indentdate, location_id, directorate_id, financial_year_id, status, entrydate, user_id, ASLetterNo, ASDate)
-VALUES
-    (@BudgetId, @IndentDate, @UserId, 12, @FinancialYearId, 'I', GETDATE(), @UserId, @AsLetterNo, @AsDate)";
-
-            try
-            {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync();
-                await using var cmd = new SqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("@BudgetId", req.BudgetId);
-                cmd.Parameters.AddWithValue("@IndentDate", indentDt);
-                cmd.Parameters.AddWithValue("@UserId", req.UserId);
-                cmd.Parameters.AddWithValue("@FinancialYearId", req.FinancialYearId);
-                cmd.Parameters.AddWithValue("@AsLetterNo", req.AsLetterNo.Trim());
-                cmd.Parameters.AddWithValue("@AsDate", asDt);
-                await cmd.ExecuteNonQueryAsync();
-                return Ok(new { message = "Indent created successfully." });
-            }
-            catch (SqlException ex)
-            {
-                return StatusCode(500, new { message = "Error creating indent.", detail = ex.Message });
-            }
+            // Indents now carry the Finance fund head (MHID/SHID); create them through DMEOrder/facility-indents.
+            return StatusCode(403, new { message = "Use DMEOrder/facility-indents to create an indent." });
         }
 
         private static bool TryParseLegacyDate(string value, out DateTime result)

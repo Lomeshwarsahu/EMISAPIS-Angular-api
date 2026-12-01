@@ -512,33 +512,59 @@ ORDER BY headName";
             }
         }
 
-        [HttpPost("budget-heads")]
-        public async Task<IActionResult> CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
+        /// <summary>
+        /// Finance fund heads for DME (read-only). Heads and sub heads are created only by Finance
+        /// (Main Fund Head Entry, GMFI/SaveMainHead + SaveSubHead). Only Active ones are returned.
+        /// </summary>
+        [HttpGet("fund-heads")]
+        public async Task<IActionResult> GetFundHeads()
         {
-            if (req.UserId <= 0)
-                return BadRequest(new { message = "userId is required." });
-            if (string.IsNullOrWhiteSpace(req.HeadNo) || string.IsNullOrWhiteSpace(req.HeadName))
-                return BadRequest(new { message = "Head No and Head Name are required." });
-
             const string sql = @"
-INSERT INTO dbo.DMEFACHead (headno, headName, user_id)
-VALUES (@HeadNo, @HeadName, @UserId)";
+SELECT m.MHID, m.MainHead_Eng, s.SHID, s.SubHead_Eng
+FROM dbo.Mas_MainHead m
+LEFT OUTER JOIN dbo.SubHead s ON s.MHID = m.MHID AND ISNULL(s.IsActive, 'Active') = 'Active'
+WHERE ISNULL(m.IsActive, 'Active') = 'Active'
+ORDER BY m.MainHead_Eng, s.SubHead_Eng";
 
+            var heads = new List<FundHeadDto>();
             try
             {
                 await using var conn = new SqlConnection(_connectionString);
                 await conn.OpenAsync();
                 await using var cmd = new SqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("@HeadNo", req.HeadNo.Trim());
-                cmd.Parameters.AddWithValue("@HeadName", req.HeadName.Trim());
-                cmd.Parameters.AddWithValue("@UserId", req.UserId);
-                await cmd.ExecuteNonQueryAsync();
-                return Ok(new { message = "Budget Head Saved Successfully." });
+                await using var reader = await cmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    var mhid = Convert.ToInt32(reader["MHID"]);
+                    var head = heads.LastOrDefault();
+                    if (head == null || head.MHID != mhid)
+                    {
+                        head = new FundHeadDto { MHID = mhid, MainHead = reader["MainHead_Eng"]?.ToString() ?? string.Empty };
+                        heads.Add(head);
+                    }
+                    if (reader["SHID"] != DBNull.Value)
+                    {
+                        head.SubHeads.Add(new FundSubHeadDto
+                        {
+                            SHID = Convert.ToInt32(reader["SHID"]),
+                            SubHead = reader["SubHead_Eng"]?.ToString() ?? string.Empty,
+                        });
+                    }
+                }
+
+                return Ok(heads);
             }
             catch (SqlException ex)
             {
-                return StatusCode(500, new { message = "Error saving budget head.", detail = ex.Message });
+                return StatusCode(500, new { message = "Error loading fund heads.", detail = ex.Message });
             }
+        }
+
+        /// <summary>Disabled: budget heads are created only by Finance (Main Fund Head Entry).</summary>
+        [HttpPost("budget-heads")]
+        public IActionResult CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
+        {
+            return StatusCode(403, new { message = "Budget heads are created by Finance only." });
         }
 
         [HttpGet("facility-indents")]
@@ -618,8 +644,8 @@ ORDER BY a.indentdate DESC";
         {
             if (req.UserId <= 0)
                 return BadRequest(new { message = "userId is required." });
-            if (req.BudgetId <= 0 || req.FinancialYearId <= 0)
-                return BadRequest(new { message = "Budget and Financial Year are required." });
+            if (req.MHID <= 0 || req.FinancialYearId <= 0)
+                return BadRequest(new { message = "Fund Head and Financial Year are required." });
             if (string.IsNullOrWhiteSpace(req.IndentDate) || string.IsNullOrWhiteSpace(req.AsDate))
                 return BadRequest(new { message = "Indent Date and AS Date are required." });
 
@@ -636,19 +662,43 @@ ORDER BY a.indentdate DESC";
                 await using var conn = new SqlConnection(_connectionString);
                 await conn.OpenAsync();
 
+                if (!await TableHasColumnsAsync(conn, "mas_indentfacility", "MHID", "SHID"))
+                    return StatusCode(500, new { message = "Database update pending: mas_indentfacility needs MHID and SHID columns (see DME database-documentation)." });
+
+                // Fund head must be an active Finance head; a sub head is required when that head has active sub heads.
+                const string headSql = @"
+SELECT
+    (SELECT COUNT(*) FROM dbo.Mas_MainHead WHERE MHID = @MHID AND ISNULL(IsActive, 'Active') = 'Active') AS MainOk,
+    (SELECT COUNT(*) FROM dbo.SubHead WHERE MHID = @MHID AND ISNULL(IsActive, 'Active') = 'Active') AS SubCount,
+    (SELECT COUNT(*) FROM dbo.SubHead WHERE MHID = @MHID AND SHID = @SHID AND ISNULL(IsActive, 'Active') = 'Active') AS SubOk";
+                await using (var headCmd = new SqlCommand(headSql, conn))
+                {
+                    headCmd.Parameters.AddWithValue("@MHID", req.MHID);
+                    headCmd.Parameters.AddWithValue("@SHID", req.SHID);
+                    await using var hr = await headCmd.ExecuteReaderAsync();
+                    await hr.ReadAsync();
+                    if (Convert.ToInt32(hr["MainOk"]) == 0)
+                        return BadRequest(new { message = "Select a valid Fund Head." });
+                    if (Convert.ToInt32(hr["SubCount"]) > 0 && Convert.ToInt32(hr["SubOk"]) == 0)
+                        return BadRequest(new { message = "Select a Sub Head for the selected Fund Head." });
+                    if (Convert.ToInt32(hr["SubCount"]) == 0 && req.SHID > 0)
+                        return BadRequest(new { message = "Selected Fund Head has no Sub Heads." });
+                }
+
                 var hasAsColumns = await TableHasColumnsAsync(conn, "mas_indentfacility", "ASLetterNo", "ASDate");
                 var sql = hasAsColumns
                     ? @"INSERT INTO dbo.mas_indentfacility
-    (BUDGETID, indentdate, location_id, directorate_id, financial_year_id, status, entrydate, user_id, ASLetterNo, ASDate)
+    (MHID, SHID, indentdate, location_id, directorate_id, financial_year_id, status, entrydate, user_id, ASLetterNo, ASDate)
 VALUES
-    (@BudgetId, @IndentDate, @UserId, 12, @FinancialYearId, 'I', GETDATE(), @UserId, @AsLetterNo, @AsDate)"
+    (@MHID, @SHID, @IndentDate, @UserId, 12, @FinancialYearId, 'I', GETDATE(), @UserId, @AsLetterNo, @AsDate)"
                     : @"INSERT INTO dbo.mas_indentfacility
-    (BUDGETID, indentdate, location_id, directorate_id, financial_year_id, status, entrydate, user_id)
+    (MHID, SHID, indentdate, location_id, directorate_id, financial_year_id, status, entrydate, user_id)
 VALUES
-    (@BudgetId, @IndentDate, @UserId, 12, @FinancialYearId, 'I', GETDATE(), @UserId)";
+    (@MHID, @SHID, @IndentDate, @UserId, 12, @FinancialYearId, 'I', GETDATE(), @UserId)";
 
                 await using var cmd = new SqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("@BudgetId", req.BudgetId);
+                cmd.Parameters.AddWithValue("@MHID", req.MHID);
+                cmd.Parameters.AddWithValue("@SHID", req.SHID > 0 ? req.SHID : DBNull.Value);
                 cmd.Parameters.AddWithValue("@IndentDate", indentDt);
                 cmd.Parameters.AddWithValue("@UserId", req.UserId);
                 cmd.Parameters.AddWithValue("@FinancialYearId", req.FinancialYearId);
@@ -678,6 +728,7 @@ VALUES
             {
                 await using var conn = new SqlConnection(_connectionString);
                 await conn.OpenAsync();
+                var (budgetSelect, budgetJoin) = await IndentBudgetNameSqlAsync(conn);
                 var hasAsColumns = await TableHasColumnsAsync(conn, "mas_indentfacility", "ASLetterNo", "ASDate");
                 var asSelect = hasAsColumns
                     ? @"ISNULL(i.ASLetterNo, '') AS ASLetterNo,
@@ -689,11 +740,11 @@ VALUES
 SELECT i.indentid, i.user_id, u.user_name, i.financial_year_id, f.year,
        CONVERT(VARCHAR, i.indentdate, 103) AS indentdate,
        ISNULL(i.status, 'N') AS status,
-       CASE WHEN i.BUDGETID IS NOT NULL THEN h.headName ELSE '' END AS BudgetName,
+       {budgetSelect},
        ISNULL(i.DispatchNo, '') AS DispatchNo,
        {asSelect}
 FROM dbo.mas_indentfacility i
-LEFT OUTER JOIN dbo.DMEFACHead h ON h.headid = i.BUDGETID
+LEFT OUTER JOIN dbo.DMEFACHead h ON h.headid = i.BUDGETID{budgetJoin}
 INNER JOIN dbo.mas_financial_year f ON f.financial_year_id = i.financial_year_id
 INNER JOIN dbo.users u ON u.user_id = i.user_id
 WHERE i.indentid = @IndentId AND i.user_id = @UserId AND i.directorate_id = 12";
@@ -1603,6 +1654,7 @@ WHERE indentid = @IndentId AND user_id = @UserId AND directorate_id = 12";
                 await using var conn = new SqlConnection(_connectionString);
                 await conn.OpenAsync();
 
+                var (budgetSelect, budgetJoin) = await IndentBudgetNameSqlAsync(conn);
                 var hasAsColumns = await TableHasColumnsAsync(conn, "mas_indentfacility", "ASLetterNo", "ASDate");
                 var asSelect = hasAsColumns
                     ? @"ISNULL(i.ASLetterNo, '') AS ASLetterNo,
@@ -1614,11 +1666,11 @@ WHERE indentid = @IndentId AND user_id = @UserId AND directorate_id = 12";
 SELECT i.indentid, i.user_id, u.user_name, i.financial_year_id, f.year,
        CONVERT(VARCHAR, i.indentdate, 103) AS indentdate,
        ISNULL(i.status, 'N') AS status,
-       CASE WHEN i.BUDGETID IS NOT NULL THEN h.headName ELSE '' END AS BudgetName,
+       {budgetSelect},
        ISNULL(i.DispatchNo, '') AS DispatchNo,
        {asSelect}
 FROM dbo.mas_indentfacility i
-LEFT OUTER JOIN dbo.DMEFACHead h ON h.headid = i.BUDGETID
+LEFT OUTER JOIN dbo.DMEFACHead h ON h.headid = i.BUDGETID{budgetJoin}
 INNER JOIN dbo.mas_financial_year f ON f.financial_year_id = i.financial_year_id
 INNER JOIN dbo.users u ON u.user_id = i.user_id
 WHERE i.indentid = @IndentId AND i.user_id = @UserId AND i.directorate_id = 12";
@@ -1805,6 +1857,24 @@ ORDER BY m.item_name, l.location_name";
             }
 
             return candidates.FirstOrDefault(System.IO.File.Exists);
+        }
+
+        /// <summary>
+        /// Budget name for an indent: Finance "Main Head / Sub Head" (MHID/SHID) when set, else the legacy
+        /// DMEFACHead name for indents created before Finance heads. Works before the MHID/SHID columns exist.
+        /// </summary>
+        private static async Task<(string Select, string Join)> IndentBudgetNameSqlAsync(SqlConnection conn)
+        {
+            if (!await TableHasColumnsAsync(conn, "mas_indentfacility", "MHID", "SHID"))
+                return ("ISNULL(h.headName, '') AS BudgetName", string.Empty);
+
+            return (
+                @"CASE WHEN i.MHID IS NOT NULL
+            THEN mh.MainHead_Eng + CASE WHEN sh.SubHead_Eng IS NOT NULL THEN ' / ' + sh.SubHead_Eng ELSE '' END
+            ELSE ISNULL(h.headName, '') END AS BudgetName",
+                @"
+LEFT OUTER JOIN dbo.Mas_MainHead mh ON mh.MHID = i.MHID
+LEFT OUTER JOIN dbo.SubHead sh ON sh.SHID = i.SHID");
         }
 
         private static async Task<bool> TableHasColumnsAsync(SqlConnection conn, string tableName, params string[] columns)
