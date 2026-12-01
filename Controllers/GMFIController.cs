@@ -77,6 +77,7 @@ namespace EMISAPIS.Controllers
                 return StatusCode(500, new { message = "Error pulling filtered active purchase orders dropdown list.", error = ex.Message });
             }
         }
+
         [HttpGet("GetConsigneesByPo")]
         public async Task<IActionResult> GetConsigneesByPo([FromQuery] int poId)
         {
@@ -5826,34 +5827,34 @@ where p.status in ('Completed', 'Order Placed', 'Partially Received') and bi.PTy
             }
         }
 
-        [HttpPut("UpdateMainHead")]
-        public async Task<IActionResult> UpdateMainHead([FromBody] UpdateMainHeadDto dto)
-        {
-            if (dto == null || dto.MHID <= 0 || string.IsNullOrWhiteSpace(dto.MainHead_Eng))
-                return BadRequest(new { message = "MHID and MainHead English name are required." });
+        //[HttpPut("UpdateMainHead")]
+        //public async Task<IActionResult> UpdateMainHead([FromBody] UpdateMainHeadDto dto)
+        //{
+        //    if (dto == null || dto.MHID <= 0 || string.IsNullOrWhiteSpace(dto.MainHead_Eng))
+        //        return BadRequest(new { message = "MHID and MainHead English name are required." });
 
-            string connString = _config.GetConnectionString("DefaultConnection");
-            string updateSql = @"UPDATE Mas_MainHead SET MainHead_Eng = @Eng, MainHead_Hindi = @Hindi, IsActive = @IsActive
-                                 WHERE MHID = @MHID";
-            try
-            {
-                using SqlConnection conn = new SqlConnection(connString);
-                await conn.OpenAsync();
-                using SqlCommand cmd = new SqlCommand(updateSql, conn);
-                cmd.Parameters.AddWithValue("@Eng", dto.MainHead_Eng.Trim());
-                cmd.Parameters.AddWithValue("@Hindi", (dto.MainHead_Hindi ?? string.Empty).Trim());
-                cmd.Parameters.AddWithValue("@IsActive", string.IsNullOrWhiteSpace(dto.IsActive) ? "Active" : dto.IsActive.Trim());
-                cmd.Parameters.AddWithValue("@MHID", dto.MHID);
-                int rows = await cmd.ExecuteNonQueryAsync();
-                return rows > 0
-                    ? Ok(new { message = "Main Head Updated Successfully.", mhid = dto.MHID })
-                    : NotFound(new { message = "Main head not found." });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { message = "Database update failed.", error = ex.Message });
-            }
-        }
+        //    string connString = _config.GetConnectionString("DefaultConnection");
+        //    string updateSql = @"UPDATE Mas_MainHead SET MainHead_Eng = @Eng, MainHead_Hindi = @Hindi, IsActive = @IsActive
+        //                         WHERE MHID = @MHID";
+        //    try
+        //    {
+        //        using SqlConnection conn = new SqlConnection(connString);
+        //        await conn.OpenAsync();
+        //        using SqlCommand cmd = new SqlCommand(updateSql, conn);
+        //        cmd.Parameters.AddWithValue("@Eng", dto.MainHead_Eng.Trim());
+        //        cmd.Parameters.AddWithValue("@Hindi", (dto.MainHead_Hindi ?? string.Empty).Trim());
+        //        cmd.Parameters.AddWithValue("@IsActive", string.IsNullOrWhiteSpace(dto.IsActive) ? "Active" : dto.IsActive.Trim());
+        //        cmd.Parameters.AddWithValue("@MHID", dto.MHID);
+        //        int rows = await cmd.ExecuteNonQueryAsync();
+        //        return rows > 0
+        //            ? Ok(new { message = "Main Head Updated Successfully.", mhid = dto.MHID })
+        //            : NotFound(new { message = "Main head not found." });
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        return StatusCode(500, new { message = "Database update failed.", error = ex.Message });
+        //    }
+        //}
 
         // Proxies Google Input Tools (English -> Hindi) so the browser avoids CORS; the page expects the raw response array.
         [HttpGet("Transliterate")]
