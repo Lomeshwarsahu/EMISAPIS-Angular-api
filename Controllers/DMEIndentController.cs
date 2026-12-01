@@ -57,7 +57,7 @@ ORDER BY headName";
         }
 
         [HttpPost("budget-heads")]
-        public IActionResult CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
+         public IActionResult CreateBudgetHead([FromBody] CreateDmeFacHeadRequest req)
         {
             // Budget heads are created only by Finance (Main Fund Head Entry).
             return StatusCode(403, new { message = "Budget heads are created by Finance only." });
