@@ -1369,10 +1369,10 @@ where 1=1 order by b.BUDGETNAME";
         SELECT 
             d.facility_aut_name AS user_name, 
             ISNULL(facName,'-') AS facName, 
-            ISNULL(b.BUDGETNAME, 'N/A') AS BUDGETNAME, 
-            CONVERT(VARCHAR, mbd.receiveddate, 105) AS recdate, 
+            COALESCE(b.BUDGETNAME, mh.MainHead_Eng + ISNULL(' - ' + sh.SubHead_Eng, ''), '-') AS BUDGETNAME,
+            CONVERT(VARCHAR, mbd.receiveddate, 105) AS recdate,
             CAST(mbd.amount AS BIGINT) AS amount,
-            mbd.filename, 
+            mbd.filename,
             mbd.remarks, 
             mbd.bgid, 
             mbd.BUDGETID, 
@@ -1389,18 +1389,20 @@ where 1=1 order by b.BUDGETNAME";
             CASE WHEN isprovisional ='Y' THEN 'Anticipatory' ELSE 'Actual' END AS PentryShow,
             CASE WHEN isprovisional='Y' THEN CAST(ISNULL(act.actamt,0) AS BIGINT) ELSE CAST(ISNULL(mbd.amount,0) AS BIGINT) END AS ActualAmountReceived 
         FROM MASBUDGETDETAILS mbd 
-        LEFT JOIN MASBUDGET b ON b.BUDGETID = mbd.BUDGETID 
-        INNER JOIN facility_aut d ON d.facility_aut_id = mbd.directorate_id 
+        LEFT JOIN MASBUDGET b ON b.BUDGETID = mbd.BUDGETID
+        LEFT JOIN Mas_MainHead mh ON mh.MHID = mbd.MHID
+        LEFT JOIN SubHead sh ON sh.SHID = mbd.SHID
+        INNER JOIN facility_aut d ON d.facility_aut_id = mbd.directorate_id
         LEFT OUTER JOIN (
-            SELECT designation +'-'+user_name AS facName, user_id 
-            FROM users 
-            WHERE authority=12 AND user_id!=12 
-        ) f ON f.user_id = mbd.FACILITYID 
+            SELECT designation +'-'+user_name AS facName, user_id
+            FROM users
+            WHERE authority=12 AND user_id!=12
+        ) f ON f.user_id = mbd.FACILITYID
         LEFT OUTER JOIN (
-            SELECT SUM(Amount) AS actamt, BGID 
-            FROM MASBUDGETDETAILSActualEntry 
-            GROUP BY BGID 
-        ) act ON act.BGID = mbd.BGID 
+            SELECT SUM(Amount) AS actamt, BGID
+            FROM MASBUDGETDETAILSActualEntry
+            GROUP BY BGID
+        ) act ON act.BGID = mbd.BGID
         WHERE 1=1";
 
             if (directorateId > 0) query += " AND mbd.directorate_id = @DirId";
@@ -5798,7 +5800,7 @@ where p.status in ('Completed', 'Order Placed', 'Partially Received') and bi.PTy
             string connString = _config.GetConnectionString("DefaultConnection");
             var list = new List<MainHeadResponseDto>();
             string selectSql = @"SELECT MHID, MainHead_Eng, MainHead_Hindi, IsActive, CreatedDate FROM Mas_MainHead
-                                 WHERE (@MHID = 0 OR MHID = @MHID) ORDER BY MHID DESC";
+                                 WHERE (@MHID = 0 OR MHID = @MHID) ORDER BY MHID ASC";
             try
             {
                 using SqlConnection conn = new SqlConnection(connString);

@@ -7,6 +7,20 @@ namespace EMISAPIS.DTOS
         public string HeadName { get; set; } = string.Empty;
     }
 
+    /// <summary>Finance fund head (Mas_MainHead) with its active sub heads (SubHead). Created only by Finance.</summary>
+    public class FundHeadDto
+    {
+        public int MHID { get; set; }
+        public string MainHead { get; set; } = string.Empty;
+        public List<FundSubHeadDto> SubHeads { get; set; } = new();
+    }
+
+    public class FundSubHeadDto
+    {
+        public int SHID { get; set; }
+        public string SubHead { get; set; } = string.Empty;
+    }
+
     public class CreateDmeFacHeadRequest
     {
         public string HeadNo { get; set; } = string.Empty;
@@ -33,7 +47,12 @@ namespace EMISAPIS.DTOS
     public class CreateFacilityIndentRequest
     {
         public int UserId { get; set; }
+        /// <summary>Legacy DMEFACHead id. No longer sent; new indents use MHID/SHID.</summary>
         public int BudgetId { get; set; }
+        /// <summary>Finance main head (Mas_MainHead.MHID).</summary>
+        public int MHID { get; set; }
+        /// <summary>Finance sub head (SubHead.SHID); required when the main head has active sub heads.</summary>
+        public int SHID { get; set; }
         public int FinancialYearId { get; set; }
         public string IndentDate { get; set; } = string.Empty;
         public string AsLetterNo { get; set; } = string.Empty;
