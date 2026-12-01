@@ -5439,7 +5439,7 @@ where p.status in ('Completed', 'Order Placed', 'Partially Received') and bi.PTy
             string connString = _config.GetConnectionString("DefaultConnection");
             var list = new List<MainHeadResponseDto>();
             string selectSql = @"SELECT MHID, MainHead_Eng, MainHead_Hindi, IsActive, CreatedDate FROM Mas_MainHead
-                                 WHERE (@MHID = 0 OR MHID = @MHID) ORDER BY MHID DESC";
+                                 WHERE (@MHID = 0 OR MHID = @MHID) ORDER BY MHID ASC";
             try
             {
                 using SqlConnection conn = new SqlConnection(connString);
