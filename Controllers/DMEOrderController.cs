@@ -516,14 +516,27 @@ ORDER BY headName";
         /// Finance fund heads for DME (read-only). Heads and sub heads are created only by Finance
         /// (Main Fund Head Entry, GMFI/SaveMainHead + SaveSubHead). Only Active ones are returned.
         /// </summary>
+        /// When <paramref name="userId"/> is passed, only the heads Finance has allotted to that DME login
+        /// (MASBUDGETDETAILS.facilityid = userId) are returned; a receipt without SHID allots all its sub heads.
         [HttpGet("fund-heads")]
-        public async Task<IActionResult> GetFundHeads()
+        public async Task<IActionResult> GetFundHeads([FromQuery] int userId = 0)
         {
-            const string sql = @"
+            const string allSql = @"
 SELECT m.MHID, m.MainHead_Eng, s.SHID, s.SubHead_Eng
 FROM dbo.Mas_MainHead m
 LEFT OUTER JOIN dbo.SubHead s ON s.MHID = m.MHID AND ISNULL(s.IsActive, 'Active') = 'Active'
 WHERE ISNULL(m.IsActive, 'Active') = 'Active'
+ORDER BY m.MainHead_Eng, s.SubHead_Eng";
+
+            const string userSql = @"
+SELECT m.MHID, m.MainHead_Eng, s.SHID, s.SubHead_Eng
+FROM dbo.Mas_MainHead m
+LEFT OUTER JOIN dbo.SubHead s ON s.MHID = m.MHID AND ISNULL(s.IsActive, 'Active') = 'Active'
+    AND EXISTS (SELECT 1 FROM dbo.MASBUDGETDETAILS d
+                WHERE d.facilityid = @UserId AND d.MHID = m.MHID
+                  AND (d.SHID IS NULL OR d.SHID = 0 OR d.SHID = s.SHID))
+WHERE ISNULL(m.IsActive, 'Active') = 'Active'
+  AND EXISTS (SELECT 1 FROM dbo.MASBUDGETDETAILS d WHERE d.facilityid = @UserId AND d.MHID = m.MHID)
 ORDER BY m.MainHead_Eng, s.SubHead_Eng";
 
             var heads = new List<FundHeadDto>();
@@ -531,7 +544,8 @@ ORDER BY m.MainHead_Eng, s.SubHead_Eng";
             {
                 await using var conn = new SqlConnection(_connectionString);
                 await conn.OpenAsync();
-                await using var cmd = new SqlCommand(sql, conn);
+                await using var cmd = new SqlCommand(userId > 0 ? userSql : allSql, conn);
+                if (userId > 0) cmd.Parameters.AddWithValue("@UserId", userId);
                 await using var reader = await cmd.ExecuteReaderAsync();
                 while (await reader.ReadAsync())
                 {
@@ -683,6 +697,20 @@ SELECT
                         return BadRequest(new { message = "Select a Sub Head for the selected Fund Head." });
                     if (Convert.ToInt32(hr["SubCount"]) == 0 && req.SHID > 0)
                         return BadRequest(new { message = "Selected Fund Head has no Sub Heads." });
+                }
+
+                // Fund head must be allotted by Finance to this DME login.
+                const string allotSql = @"
+SELECT COUNT(*) FROM dbo.MASBUDGETDETAILS
+WHERE facilityid = @UserId AND MHID = @MHID
+  AND (@SHID = 0 OR SHID IS NULL OR SHID = 0 OR SHID = @SHID)";
+                await using (var allotCmd = new SqlCommand(allotSql, conn))
+                {
+                    allotCmd.Parameters.AddWithValue("@UserId", req.UserId);
+                    allotCmd.Parameters.AddWithValue("@MHID", req.MHID);
+                    allotCmd.Parameters.AddWithValue("@SHID", req.SHID);
+                    if (Convert.ToInt32(await allotCmd.ExecuteScalarAsync()) == 0)
+                        return BadRequest(new { message = "Selected Fund Head is not allotted to your login." });
                 }
 
                 var hasAsColumns = await TableHasColumnsAsync(conn, "mas_indentfacility", "ASLetterNo", "ASDate");
