@@ -257,4 +257,10 @@ namespace EMISAPIS.DTOS
         public string? FilePath { get; set; }
     }
 
+    public class EquipmentDropdownItemDto
+    {
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = string.Empty;
+    }
+
 }

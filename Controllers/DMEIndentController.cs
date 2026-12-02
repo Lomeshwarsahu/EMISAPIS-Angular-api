@@ -373,6 +373,67 @@ ORDER BY a.indentdate DESC";
         }
 
 
+        [HttpGet("GetIndentedEquipments/{indentId:int}")]
+        public async Task<IActionResult> GetIndentedEquipments([FromRoute] int indentId)
+        {
+            if (indentId <= 0)
+                return BadRequest(new { message = "Valid indentId is required." });
+
+            var list = new List<EquipmentDropdownItemDto>
+    {
+        new EquipmentDropdownItemDto
+        {
+            ItemId = 0,
+            ItemName = "Select All Indented Item"
+        }
+    };
+
+            string query = @"
+        SELECT DISTINCT
+            m.item_id,
+            m.item_code_as_per_tender + '/' + m.item_name AS itemname
+        FROM mas_indentfacility mi
+        INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+        INNER JOIN masitems m ON m.item_id = mii.itemid
+        INNER JOIN maslocations l ON l.location_id = mii.location_id
+        -- LEFT OUTER JOIN mas_item_indent_dept mit ON mit.indentitemid = mii.indentitemid
+        WHERE mi.indentid = @IndentId";
+
+            try
+            {
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = indentId;
+
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync())
+                            {
+                                list.Add(new EquipmentDropdownItemDto
+                                {
+                                    ItemId = reader["item_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["item_id"]),
+                                    ItemName = reader["itemname"] == DBNull.Value ? string.Empty : reader["itemname"].ToString()!
+                                });
+                            }
+                        }
+                    }
+                }
+
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
+
+
+
         [HttpGet("GetSavedIndentItems/{indentId:int}")]
         public async Task<IActionResult> GetSavedIndentItems(
     [FromRoute] int indentId,
@@ -497,6 +558,8 @@ ORDER BY a.indentdate DESC";
                 return StatusCode(500, ex.Message);
             }
         }
+
+
 
 
 
