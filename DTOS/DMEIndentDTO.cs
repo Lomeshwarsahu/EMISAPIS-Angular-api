@@ -191,4 +191,70 @@ namespace EMISAPIS.DTOS
         public string TenderStatus { get; set; } = string.Empty;
         public string Remarks { get; set; } = string.Empty;
     }
+
+
+    public class UserListDTO
+    {
+        public int UserId { get; set; }
+        public string EmailId { get; set; } = string.Empty;
+        public string UserName { get; set; } = string.Empty;
+        public string Designation { get; set; } = string.Empty;
+    }
+    public class ConsolidatedIndentDTO
+    {
+        public string Description { get; set; } = string.Empty;
+        public int IndentId { get; set; }
+        public int LocationId { get; set; }
+        public int DirectorateId { get; set; }
+        public int FinancialYearId { get; set; }
+        public string ConsolidatedDate { get; set; } = string.Empty;
+        public decimal FinalQty { get; set; }
+        public int NosIndentQty { get; set; }
+        public string EStatus { get; set; } = string.Empty;
+        public string UploadStatus { get; set; } = string.Empty;
+        public string UserName { get; set; } = string.Empty;
+        public int UserId { get; set; }
+        public string DirApproved { get; set; } = string.Empty;
+        public string? DispatchNo { get; set; }
+        public DateTime? DispatchDT { get; set; }
+    }
+
+
+    public class IndentFacilityDetailDto
+    {
+        public int? UserId { get; set; }
+        public string? UserName { get; set; }
+        public int? DirectorateId { get; set; }
+        public string? Year { get; set; }
+        public int? FinancialYearId { get; set; }
+        public string? IndentNo { get; set; }
+        public string? ConsolidatedDate { get; set; }
+        public string? Status { get; set; }
+        public string? BudgetName { get; set; }
+        public string? DispatchNo { get; set; }
+        public string? ASLetterNo { get; set; }
+        public string? ASDate { get; set; }
+    }
+
+
+    public class SavedIndentItemDto
+    {
+        public int IndentItemId { get; set; }
+        public int LocationId { get; set; }
+        public string LocationName { get; set; } = string.Empty;
+        public decimal CurrentStock { get; set; }
+        public decimal Pipeline { get; set; }
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = string.Empty;
+        public decimal IndentQuantity { get; set; }
+        public decimal EstimatedCost { get; set; }
+        public long Value { get; set; }
+        public string ItemCodeAsPerTender { get; set; } = string.Empty;
+        public string Remarks { get; set; } = string.Empty;
+        public string RCStatus { get; set; } = string.Empty;
+        public int FacilityId { get; set; }
+        public decimal FinalQty { get; set; }
+        public string? FilePath { get; set; }
+    }
+
 }

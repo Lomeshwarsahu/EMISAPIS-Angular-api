@@ -1,6 +1,8 @@
 using EMISAPIS.DTOS;
+using EMISAPIS.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using System.Data;
 using System.Globalization;
 
 namespace EMISAPIS.Controllers
@@ -143,5 +145,362 @@ ORDER BY a.indentdate DESC";
                 DateTimeStyles.None,
                 out result);
         }
+
+        //byte lomesh
+        [HttpGet("Users/GetAuthorityUsers")]
+        public async Task<IActionResult> GetAuthorityUsers()
+        {
+            var list = new List<UserListDTO>();
+            try
+            {
+                string query = @"SELECT 
+            user_id AS UserId,
+            e_mail_id AS EmailId,
+            user_name AS UserName,
+            designation AS Designation
+         FROM users 
+         WHERE authority = 12 AND user_id != 12";
+
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync())
+                            {
+                                list.Add(new UserListDTO
+                                {
+                                    UserId = reader["UserId"] == DBNull.Value ? 0 : Convert.ToInt32(reader["UserId"]),
+                                    EmailId = reader["EmailId"] == DBNull.Value ? "" : reader["EmailId"].ToString()!,
+                                    UserName = reader["UserName"] == DBNull.Value ? "" : reader["UserName"].ToString()!,
+                                    Designation = reader["Designation"] == DBNull.Value ? "" : reader["Designation"].ToString()!
+                                });
+                            }
+                        }
+                    }
+                }
+
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
+
+        [HttpGet("Indent/GetConsolidatedIndentList")]
+        public async Task<IActionResult> GetConsolidatedIndentList([FromQuery] string? yearId = null, [FromQuery] string? userId = null)
+        {
+            var list = new List<ConsolidatedIndentDTO>();
+
+            try
+            {
+                string whyearid = string.Empty;
+                if (!string.IsNullOrWhiteSpace(yearId) && yearId != "0")
+                {
+                    whyearid = " AND a.financial_year_id = @YearId";
+                }
+
+                string whuserid = string.Empty;
+                if (!string.IsNullOrWhiteSpace(userId) && userId != "0")
+                {
+                    whuserid = " AND a.USER_ID = @UserId";
+                }
+
+                string query = $@"SELECT
+                    a.indentno AS description,
+                    a.indentid,
+                    a.location_id,
+                    a.directorate_id,
+                    a.financial_year_id,
+                    CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
+                    SUM(b.dirappqty) AS FINAL_QTY,
+                    COUNT(DISTINCT b.itemid) AS nosindentQTY,
+                    (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
+                    (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
+                    u.user_name,
+                    a.USER_ID,
+                    (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
+                    a.DispatchNo,
+                    a.DispatchDT
+                 FROM mas_indentfacility a
+                 LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
+                 INNER JOIN users u ON u.user_id = a.location_id
+                 WHERE 1 = 1
+                   AND a.directorate_id = 12
+                   AND a.status = 'C'
+                   {whuserid}
+                   {whyearid}
+                 GROUP BY
+                    a.indentid,
+                    a.USER_ID,
+                    u.user_name,
+                    a.DIRECTORATE_ID,
+                    a.FINANCIAL_YEAR_ID,
+                    a.STATUS,
+                    a.indentdate,
+                    a.indentno,
+                    a.path,
+                    a.location_id,
+                    a.Isapproved,
+                    a.DispatchNo,
+                    a.DispatchDT
+                 ORDER BY a.indentdate DESC";
+
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        if (!string.IsNullOrWhiteSpace(whyearid) && int.TryParse(yearId, out int parsedYearId))
+                        {
+                            cmd.Parameters.Add("@YearId", SqlDbType.Int).Value = parsedYearId;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(whuserid))
+                        {
+                            cmd.Parameters.Add("@UserId", SqlDbType.NVarChar, 50).Value = userId!.Trim();
+                        }
+
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync())
+                            {
+                                list.Add(new ConsolidatedIndentDTO
+                                {
+                                    Description = reader["description"] == DBNull.Value ? "" : reader["description"].ToString()!,
+                                    IndentId = reader["indentid"] == DBNull.Value ? 0 : Convert.ToInt32(reader["indentid"]),
+                                    LocationId = reader["location_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["location_id"]),
+                                    DirectorateId = reader["directorate_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["directorate_id"]),
+                                    FinancialYearId = reader["financial_year_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["financial_year_id"]),
+                                    ConsolidatedDate = reader["CONSOLIDATED_DATE"] == DBNull.Value ? "" : reader["CONSOLIDATED_DATE"].ToString()!,
+                                    FinalQty = reader["FINAL_QTY"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["FINAL_QTY"]),
+                                    NosIndentQty = reader["nosindentQTY"] == DBNull.Value ? 0 : Convert.ToInt32(reader["nosindentQTY"]),
+                                    EStatus = reader["EStatus"] == DBNull.Value ? "" : reader["EStatus"].ToString()!,
+                                    UploadStatus = reader["uploadStatus"] == DBNull.Value ? "" : reader["uploadStatus"].ToString()!,
+                                    UserName = reader["user_name"] == DBNull.Value ? "" : reader["user_name"].ToString()!,
+                                    UserId = reader["USER_ID"] == DBNull.Value ? 0 : Convert.ToInt32(reader["USER_ID"]),
+                                    DirApproved = reader["Dirapproved"] == DBNull.Value ? "" : reader["Dirapproved"].ToString()!,
+                                    DispatchNo = reader["DispatchNo"] == DBNull.Value ? null : reader["DispatchNo"].ToString(),
+                                    DispatchDT = reader["DispatchDT"] == DBNull.Value ? null : Convert.ToDateTime(reader["DispatchDT"])
+                                });
+                            }
+                        }
+                    }
+                }
+
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
+
+
+        [HttpGet("GetIndentFacilityById/{indentid:int}")]
+        public async Task<IActionResult> GetIndentFacilityById([FromRoute] int indentid)
+        {
+            if (indentid <= 0)
+                return BadRequest(new { message = "Valid indentid is required." });
+
+            string query = @"
+        SELECT
+            i.user_id,
+            u.user_name,
+            i.directorate_id,
+            f.year,
+            i.financial_year_id,
+            i.indentno,
+            CONVERT(varchar, i.indentdate, 103) AS consolidated_date,
+            ISNULL(i.status, 'N') AS status,
+            CASE WHEN i.BUDGETID IS NOT NULL THEN h.headName ELSE '' END AS BudgetName,
+            i.DispatchNo,
+            i.ASLetterNo,
+            CONVERT(varchar, i.ASDate, 103) AS ASDate
+        FROM mas_indentfacility i
+        LEFT OUTER JOIN DMEFACHead h ON h.headid = i.BUDGETID
+        INNER JOIN mas_financial_year f ON f.financial_year_id = i.financial_year_id
+        INNER JOIN users u ON u.user_id = i.user_id
+        WHERE i.indentid = @IndentId";
+
+            try
+            {
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = indentid;
+
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            if (!await reader.ReadAsync())
+                                return NotFound(new { message = "Indent facility record not found.", indentid });
+
+                            var dto = new IndentFacilityDetailDto
+                            {
+                                UserId = reader["user_id"] == DBNull.Value ? null : Convert.ToInt32(reader["user_id"]),
+                                UserName = reader["user_name"] == DBNull.Value ? null : reader["user_name"].ToString(),
+                                DirectorateId = reader["directorate_id"] == DBNull.Value ? null : Convert.ToInt32(reader["directorate_id"]),
+                                Year = reader["year"] == DBNull.Value ? null : reader["year"].ToString(),
+                                FinancialYearId = reader["financial_year_id"] == DBNull.Value ? null : Convert.ToInt32(reader["financial_year_id"]),
+                                IndentNo = reader["indentno"] == DBNull.Value ? null : reader["indentno"].ToString(),
+                                ConsolidatedDate = reader["consolidated_date"] == DBNull.Value ? null : reader["consolidated_date"].ToString(),
+                                Status = reader["status"] == DBNull.Value ? "N" : reader["status"].ToString(),
+                                BudgetName = reader["BudgetName"] == DBNull.Value ? string.Empty : reader["BudgetName"].ToString(),
+                                DispatchNo = reader["DispatchNo"] == DBNull.Value ? null : reader["DispatchNo"].ToString(),
+                                ASLetterNo = reader["ASLetterNo"] == DBNull.Value ? null : reader["ASLetterNo"].ToString(),
+                                ASDate = reader["ASDate"] == DBNull.Value ? null : reader["ASDate"].ToString()
+                            };
+
+                            return Ok(dto);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
+
+        [HttpGet("GetSavedIndentItems/{indentId:int}")]
+        public async Task<IActionResult> GetSavedIndentItems(
+    [FromRoute] int indentId,
+    [FromQuery] string? itemId = null)
+        {
+            if (indentId <= 0)
+                return BadRequest(new { message = "Valid indentId is required." });
+
+            var list = new List<SavedIndentItemDto>();
+
+            try
+            {
+                string whItemId = string.Empty;
+                if (!string.IsNullOrWhiteSpace(itemId) && itemId.Trim() != "0")
+                {
+                    whItemId = " AND m.item_id = @ItemId";
+                }
+
+                string query = $@"
+            SELECT DISTINCT
+                mii.indentitemid,
+                l.location_id,
+                l.location_name,
+                ISNULL(dbo.Getstock(l.location_id, m.item_id), 0) AS CurrentStock,
+                ISNULL(dbo.GetPipeline(l.location_id, m.item_id), 0) AS Pipeline,
+                m.item_id,
+                m.item_name AS itemname,
+                mii.facility_ind_qty AS indent_quantity,
+                m.estimated_cost,
+                CAST(m.estimated_cost * mii.facility_ind_qty AS bigint) AS Value,
+                m.item_code_as_per_tender,
+                mii.remarks,
+                (CASE WHEN aa.contract_end_date IS NOT NULL THEN aa.contract_end_date ELSE 'RC not Valid' END) AS RCstatus,
+                mi.location_id AS facilityid,
+                ISNULL(mii.dirappqty, mii.facility_ind_qty) AS finalqty,
+                (mu.upload_folder_name + '/' + mu.file_name) AS filePath
+            FROM mas_indentfacility mi
+            INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+            INNER JOIN masitems m ON m.item_id = mii.itemid
+            LEFT OUTER JOIN masitems_upload mu ON mu.item_id = m.item_id
+            INNER JOIN maslocations l ON l.location_id = mii.location_id
+            LEFT OUTER JOIN (
+                SELECT
+                    c.contract_item_id,
+                    m.item_id,
+                    m.item_code_as_per_tender AS item_code,
+                    m.item_name AS item_name,
+                    c.make,
+                    c.model,
+                    s.name,
+                    t.tender_no,
+                    CONVERT(varchar, ac.contract_date, 103) AS contract_date,
+                    ac.contract_duration,
+                    CASE
+                        WHEN c.contract_new_end_date IS NOT NULL THEN (CONVERT(varchar, c.contract_new_end_date, 103))
+                        ELSE (CONVERT(varchar, ac.contract_end_date, 103))
+                    END AS contract_end_date,
+                    basic_rate,
+                    percentage AS GST,
+                    single_unit_price,
+                    t.tender_id
+                FROM contract_items c
+                INNER JOIN masitems m ON m.item_id = c.item_id
+                INNER JOIN award_of_contract ac ON ac.award_of_contract_id = c.award_of_contract_id
+                INNER JOIN massuppliers s ON s.supplier_id = ac.supplier_id
+                INNER JOIN tenders t ON t.tender_id = ac.tender_id
+                WHERE GETDATE() BETWEEN ac.contract_date AND ac.contract_end_date
+                  AND (m.categoryid = 1 OR m.categoryid IS NULL)
+            ) aa ON aa.item_id = mii.itemid
+            WHERE 1 = 1
+              {whItemId}
+              AND mi.indentid = @IndentId";
+
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = indentId;
+
+                        if (!string.IsNullOrWhiteSpace(whItemId))
+                        {
+                            if (int.TryParse(itemId!.Trim(), out int parsedItemId))
+                                cmd.Parameters.Add("@ItemId", SqlDbType.Int).Value = parsedItemId;
+                            else
+                                cmd.Parameters.Add("@ItemId", SqlDbType.NVarChar, 50).Value = itemId.Trim();
+                        }
+
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync())
+                            {
+                                list.Add(new SavedIndentItemDto
+                                {
+                                    IndentItemId = reader["indentitemid"] == DBNull.Value ? 0 : Convert.ToInt32(reader["indentitemid"]),
+                                    LocationId = reader["location_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["location_id"]),
+                                    LocationName = reader["location_name"] == DBNull.Value ? string.Empty : reader["location_name"].ToString()!,
+                                    CurrentStock = reader["CurrentStock"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["CurrentStock"]),
+                                    Pipeline = reader["Pipeline"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["Pipeline"]),
+                                    ItemId = reader["item_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["item_id"]),
+                                    ItemName = reader["itemname"] == DBNull.Value ? string.Empty : reader["itemname"].ToString()!,
+                                    IndentQuantity = reader["indent_quantity"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["indent_quantity"]),
+                                    EstimatedCost = reader["estimated_cost"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["estimated_cost"]),
+                                    Value = reader["Value"] == DBNull.Value ? 0 : Convert.ToInt64(reader["Value"]),
+                                    ItemCodeAsPerTender = reader["item_code_as_per_tender"] == DBNull.Value ? string.Empty : reader["item_code_as_per_tender"].ToString()!,
+                                    Remarks = reader["remarks"] == DBNull.Value ? string.Empty : reader["remarks"].ToString()!,
+                                    RCStatus = reader["RCstatus"] == DBNull.Value ? string.Empty : reader["RCstatus"].ToString()!,
+                                    FacilityId = reader["facilityid"] == DBNull.Value ? 0 : Convert.ToInt32(reader["facilityid"]),
+                                    FinalQty = reader["finalqty"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["finalqty"]),
+                                    FilePath = reader["filePath"] == DBNull.Value ? null : reader["filePath"].ToString()
+                                });
+                            }
+                        }
+                    }
+                }
+
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
+
+
     }
+
+
 }
