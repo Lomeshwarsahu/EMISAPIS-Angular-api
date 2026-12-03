@@ -907,8 +907,17 @@ ORDER BY m.item_name, l.location_name";
                         ? "AND ISNULL(m2.CME_EEL, 'N') = 'Y'"
                         : "";
 
+                // Same category as "CME EEL - Specifications Upload" (shared resolver: maseqpcat A/B/C via
+                // masitems.eqpcatid, else mascategory). LEFT JOIN so items without a category still list.
+                var cat = await ReportSpecificationSchemaResolver.ResolveAsync(conn);
+                var categorySelect = cat.HasCategoryTable ? $"ISNULL(cat.{cat.CategoryNameColumn}, '')" : "''";
+                var categoryJoin = cat.HasCategoryTable
+                    ? $"LEFT JOIN dbo.{cat.CategoryTable} cat ON cat.{cat.CategoryIdColumn} = m.{cat.ItemCategoryFkColumn}"
+                    : string.Empty;
+
                 var sql = $@"
 SELECT m.item_id, m.item_code_as_per_tender AS item_code, m.item_name AS item_name,
+       {categorySelect} AS category_name,
        RTRIM(LTRIM(m.item_name)) + '(' + RTRIM(LTRIM(ISNULL(m.item_code_as_per_tender, ''))) + ')' AS item_nameE,
        ISNULL((
            SELECT TOP 1 c.single_unit_price
@@ -921,6 +930,7 @@ SELECT m.item_id, m.item_code_as_per_tender AS item_code, m.item_name AS item_na
            ORDER BY ac.contract_end_date DESC
        ), 0) AS approxrate
 FROM dbo.masitems m
+{categoryJoin}
 WHERE {eelFilter}
   AND (@ItemId = 0 OR m.item_id = @ItemId)
 ORDER BY m.item_name";
@@ -937,6 +947,7 @@ ORDER BY m.item_name";
                         ItemName = reader["item_name"]?.ToString() ?? string.Empty,
                         ItemNameDisplay = reader["item_nameE"]?.ToString() ?? string.Empty,
                         ApproxRate = reader["approxrate"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["approxrate"]),
+                        CategoryName = reader["category_name"]?.ToString()?.Trim() ?? string.Empty,
                     });
                 }
 
