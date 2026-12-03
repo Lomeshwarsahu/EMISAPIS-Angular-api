@@ -560,6 +560,49 @@ ORDER BY a.indentdate DESC";
         }
 
 
+        [HttpPost("UpdateDirApproveQty")]
+        public async Task<IActionResult> UpdateDirApproveQty([FromBody] UpdateDirApproveQtyRequestDto request)
+        {
+            if (request == null || request.IndentId <= 0 || request.IndentItemId <= 0)
+                return BadRequest(new { message = "Valid IndentId and IndentItemId are required." });
+
+            if (request.DirApproveQty <= 0)
+                return BadRequest(new { message = "Indent QTY Should be Greater than One" });
+
+            string query = @"
+        UPDATE mas_item_indent
+        SET dirappqty = @DirApproveQty,
+            status = 'C',
+            dirappdt = GETDATE(),
+            isDEPApproved = 'Y'
+        WHERE indentitemid = @IndentItemId
+          AND indentid = @IndentId";
+
+            try
+            {
+                using (SqlConnection conn = new SqlConnection(_connectionString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    {
+                        cmd.Parameters.Add("@DirApproveQty", SqlDbType.Decimal).Value = request.DirApproveQty;
+                        cmd.Parameters.Add("@IndentItemId", SqlDbType.Int).Value = request.IndentItemId;
+                        cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = request.IndentId;
+
+                        await conn.OpenAsync();
+                        int rowsAffected = await cmd.ExecuteNonQueryAsync();
+
+                        if (rowsAffected == 0)
+                            return NotFound(new { message = "No matching indent item record found to update." });
+                    }
+                }
+
+                return Ok(new { message = "Saved Successfully for above Consinee" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
 
 
 
