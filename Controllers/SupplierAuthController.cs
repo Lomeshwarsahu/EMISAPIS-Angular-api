@@ -212,7 +212,7 @@ namespace EMISAPIS.Controllers
                 if (smsAck)
                 {
                     var templateId = _otpSms.Options.Templates?.SupplierAuth
-                        ?? "1407162263151118865";
+                        ?? "1407163911599431374";
                     var (sent, detail) = await _otpSms.TrySendOtpAsync(
                         mobile, otpText, templateId, messageTemplate: _otpSms.Options.LoginMessageTemplate);
                     if (!sent && _otpSms.Options.Enabled)

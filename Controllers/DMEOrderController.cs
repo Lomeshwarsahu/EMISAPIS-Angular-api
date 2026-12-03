@@ -1324,10 +1324,29 @@ FROM dbo.users WHERE user_id = @UserId";
                     });
                 }
 
+                // DMEFACADDIndent.aspx: ws.SendMail(email, "OTP for Indent Submision in EMIS Portal.", …, facility name).
+                var mailSent = false;
+                if (email != "-")
+                {
+                    string facilityName;
+                    await using (var nameCmd = new SqlCommand("SELECT user_name FROM dbo.users WHERE user_id = @UserId", conn))
+                    {
+                        nameCmd.Parameters.AddWithValue("@UserId", req.UserId);
+                        facilityName = (await nameCmd.ExecuteScalarAsync())?.ToString()?.Trim() ?? string.Empty;
+                    }
+                    (mailSent, _) = await _otpSms.TrySendMailAsync(
+                        email,
+                        "OTP for Indent Submision in EMIS Portal.",
+                        $"OTP for Indent submission in EMIS is {otp}. Please do not share with anyone.",
+                        facilityName);
+                }
+
                 var mobileMask = mobile.Length >= 4 ? "xxxxxx" + mobile[^4..] : mobile;
                 return Ok(new
                 {
-                    message = $"OTP is sent to Your Mobile Number ({mobileMask}) / Email.",
+                    message = mailSent
+                        ? $"OTP is sent to Your Mobile Number ({mobileMask}) and Email ({email})."
+                        : $"OTP is sent to Your Mobile Number ({mobileMask}). Email could not be sent.",
                 });
             }
             catch (SqlException ex)
