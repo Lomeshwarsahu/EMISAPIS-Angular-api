@@ -27,8 +27,8 @@ namespace EMISAPIS.Helpers
 
         public OtpSmsOptions Options => _options;
 
-        public string BuildMessage(string otp) =>
-            (_options.MessageTemplate ?? string.Empty)
+        public string BuildMessage(string otp, string? messageTemplate = null) =>
+            (messageTemplate ?? _options.MessageTemplate ?? string.Empty)
                 .Replace("{otp}", otp ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                 .Replace("{portal}", _options.PortalName ?? "EMIS", StringComparison.OrdinalIgnoreCase);
 
@@ -40,7 +40,8 @@ namespace EMISAPIS.Helpers
             string mobile,
             string otp,
             string templateId,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? messageTemplate = null)
         {
             if (!_options.Enabled)
                 return (true, "OTP SMS gateway disabled — OTP stored in database only.");
@@ -59,7 +60,7 @@ namespace EMISAPIS.Helpers
             if (string.IsNullOrWhiteSpace(templateId))
                 return (false, "OTP SMS template id is missing.");
 
-            var message = BuildMessage(otp);
+            var message = BuildMessage(otp, messageTemplate);
             try
             {
                 var responseBody = await PostOtpMessageAsync(
@@ -112,6 +113,10 @@ namespace EMISAPIS.Helpers
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
                 throw new InvalidOperationException($"SMS gateway HTTP {(int)response.StatusCode}: {Truncate(body, 300)}");
+            // ponytail: mGov returns HTTP 200 even on failure ("401 : Credentials Incorrect");
+            // only "402,MsgID = …" means submitted. Update if the gateway adds other success codes.
+            if (!body.TrimStart().StartsWith("402", StringComparison.Ordinal))
+                throw new InvalidOperationException($"SMS gateway rejected: {Truncate(body.Trim(), 300)}");
             return body;
         }
 

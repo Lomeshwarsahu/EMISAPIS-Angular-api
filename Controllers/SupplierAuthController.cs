@@ -190,7 +190,7 @@ namespace EMISAPIS.Controllers
 
                 try
                 {
-                    string content = _otpSms.BuildMessage(otpText);
+                    string content = _otpSms.BuildMessage(otpText, _otpSms.Options.LoginMessageTemplate);
                     string logType = emailAck && smsAck ? "Email_Reg_Mob" : emailAck ? "Email" : "Reg_Mob";
 
                     using SqlCommand logCmd = new SqlCommand(
@@ -213,7 +213,8 @@ namespace EMISAPIS.Controllers
                 {
                     var templateId = _otpSms.Options.Templates?.SupplierAuth
                         ?? "1407162263151118865";
-                    var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otpText, templateId);
+                    var (sent, detail) = await _otpSms.TrySendOtpAsync(
+                        mobile, otpText, templateId, messageTemplate: _otpSms.Options.LoginMessageTemplate);
                     if (!sent && _otpSms.Options.Enabled)
                     {
                         return StatusCode(502, new

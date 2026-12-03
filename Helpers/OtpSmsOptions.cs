@@ -30,6 +30,11 @@ namespace EMISAPIS.Helpers
         public string MessageTemplate { get; set; } =
             "OTP for submission in {portal} is {otp}. Please do not share with anyone.";
 
+        /// <summary>
+        /// Supplier login OTP body (LoginEmsSUP sendsms) — must match DLT template <see cref="OtpSmsTemplateIds.SupplierAuth"/>.
+        /// </summary>
+        public string LoginMessageTemplate { get; set; } = "OTP for Login on {portal} is {otp}";
+
         public OtpSmsTemplateIds Templates { get; set; } = new();
     }
 

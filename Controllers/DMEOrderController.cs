@@ -1550,7 +1550,8 @@ FROM dbo.users WHERE user_id = @UserId";
                 }
 
                 var smsContent = _otpSms.BuildMessage(otp);
-                var templateId = _otpSms.Options.Templates?.SupplierAuth ?? "1407163911599431374";
+                // ChangePasswordForcefully.aspx uses the "submission" DLT template, not the supplier login one.
+                var templateId = _otpSms.Options.Templates?.IndentFinalize ?? "1407163911599431374";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
@@ -1737,7 +1738,36 @@ WHERE i.indentid = @IndentId AND i.user_id = @UserId AND i.directorate_id = 12";
                 if (lines == null)
                     lines = await TryLoadIndentReportLinesAsync(conn, indentId, rich: false) ?? new List<FacilityIndentReportLineDto>();
 
-                return Ok(new FacilityIndentReportDto { Header = header, Lines = lines });
+                // Print extras for the legacy rdlDMEAIReport layout (IndentTran.getHeaderListOfIndent / getSeal).
+                string dispatchDate = string.Empty, sealDesignation = string.Empty;
+                try
+                {
+                    await using var extraCmd = new SqlCommand(@"
+SELECT CONVERT(VARCHAR, i.DispatchDT, 103) AS DispatchDT, ty.SealDesignation
+FROM dbo.mas_indentfacility i
+LEFT JOIN dbo.maslocations l ON l.location_id = i.location_id
+LEFT JOIN dbo.facility_type ty ON ty.facility_type_id = l.facility_type_id
+WHERE i.indentid = @IndentId", conn);
+                    extraCmd.Parameters.AddWithValue("@IndentId", indentId);
+                    await using var r = await extraCmd.ExecuteReaderAsync();
+                    if (await r.ReadAsync())
+                    {
+                        dispatchDate = r["DispatchDT"]?.ToString() ?? string.Empty;
+                        sealDesignation = r["SealDesignation"]?.ToString() ?? string.Empty;
+                    }
+                }
+                catch (SqlException)
+                {
+                    // Optional print fields; schema may differ per server.
+                }
+
+                return Ok(new FacilityIndentReportDto
+                {
+                    Header = header,
+                    Lines = lines,
+                    DispatchDate = dispatchDate,
+                    SealDesignation = sealDesignation,
+                });
             }
             catch (SqlException ex)
             {
