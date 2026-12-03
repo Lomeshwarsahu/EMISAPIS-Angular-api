@@ -1324,29 +1324,10 @@ FROM dbo.users WHERE user_id = @UserId";
                     });
                 }
 
-                // DMEFACADDIndent.aspx: ws.SendMail(email, "OTP for Indent Submision in EMIS Portal.", …, facility name).
-                var mailSent = false;
-                if (email != "-")
-                {
-                    string facilityName;
-                    await using (var nameCmd = new SqlCommand("SELECT user_name FROM dbo.users WHERE user_id = @UserId", conn))
-                    {
-                        nameCmd.Parameters.AddWithValue("@UserId", req.UserId);
-                        facilityName = (await nameCmd.ExecuteScalarAsync())?.ToString()?.Trim() ?? string.Empty;
-                    }
-                    (mailSent, _) = await _otpSms.TrySendMailAsync(
-                        email,
-                        "OTP for Indent Submision in EMIS Portal.",
-                        $"OTP for Indent submission in EMIS is {otp}. Please do not share with anyone.",
-                        facilityName);
-                }
-
                 var mobileMask = mobile.Length >= 4 ? "xxxxxx" + mobile[^4..] : mobile;
                 return Ok(new
                 {
-                    message = mailSent
-                        ? $"OTP is sent to Your Mobile Number ({mobileMask}) and Email ({email})."
-                        : $"OTP is sent to Your Mobile Number ({mobileMask}). Email could not be sent.",
+                    message = $"OTP is sent to Your Mobile Number ({mobileMask}) / Email.",
                 });
             }
             catch (SqlException ex)
@@ -1568,12 +1549,8 @@ FROM dbo.users WHERE user_id = @UserId";
                         return NotFound(new { message = "User not found." });
                 }
 
-                
-
-
                 var smsContent = _otpSms.BuildMessage(otp);
-                // ChangePasswordForcefully.aspx uses the "submission" DLT template, not the supplier login one.
-                var templateId = _otpSms.Options.Templates?.IndentFinalize ?? "1407163911599431374";
+                var templateId = _otpSms.Options.Templates?.SupplierAuth ?? "1407163911599431374";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
@@ -1760,36 +1737,7 @@ WHERE i.indentid = @IndentId AND i.user_id = @UserId AND i.directorate_id = 12";
                 if (lines == null)
                     lines = await TryLoadIndentReportLinesAsync(conn, indentId, rich: false) ?? new List<FacilityIndentReportLineDto>();
 
-                // Print extras for the legacy rdlDMEAIReport layout (IndentTran.getHeaderListOfIndent / getSeal).
-                string dispatchDate = string.Empty, sealDesignation = string.Empty;
-                try
-                {
-                    await using var extraCmd = new SqlCommand(@"
-SELECT CONVERT(VARCHAR, i.DispatchDT, 103) AS DispatchDT, ty.SealDesignation
-FROM dbo.mas_indentfacility i
-LEFT JOIN dbo.maslocations l ON l.location_id = i.location_id
-LEFT JOIN dbo.facility_type ty ON ty.facility_type_id = l.facility_type_id
-WHERE i.indentid = @IndentId", conn);
-                    extraCmd.Parameters.AddWithValue("@IndentId", indentId);
-                    await using var r = await extraCmd.ExecuteReaderAsync();
-                    if (await r.ReadAsync())
-                    {
-                        dispatchDate = r["DispatchDT"]?.ToString() ?? string.Empty;
-                        sealDesignation = r["SealDesignation"]?.ToString() ?? string.Empty;
-                    }
-                }
-                catch (SqlException)
-                {
-                    // Optional print fields; schema may differ per server.
-                }
-
-                return Ok(new FacilityIndentReportDto
-                {
-                    Header = header,
-                    Lines = lines,
-                    DispatchDate = dispatchDate,
-                    SealDesignation = sealDesignation,
-                });
+                return Ok(new FacilityIndentReportDto { Header = header, Lines = lines });
             }
             catch (SqlException ex)
             {
