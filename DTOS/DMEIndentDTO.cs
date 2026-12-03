@@ -174,6 +174,10 @@ namespace EMISAPIS.DTOS
     {
         public FacilityIndentHeaderDto Header { get; set; } = new();
         public List<FacilityIndentReportLineDto> Lines { get; set; } = new();
+        /// <summary>rdlDMEAIReport "Dispatch Date" (dd/MM/yyyy).</summary>
+        public string DispatchDate { get; set; } = string.Empty;
+        /// <summary>rdlDMEAIReport signature block (facility_type.SealDesignation).</summary>
+        public string SealDesignation { get; set; } = string.Empty;
     }
 
     public class FacilityIndentReportLineDto

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security;
+using System.Xml.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -27,8 +29,8 @@ namespace EMISAPIS.Helpers
 
         public OtpSmsOptions Options => _options;
 
-        public string BuildMessage(string otp) =>
-            (_options.MessageTemplate ?? string.Empty)
+        public string BuildMessage(string otp, string? messageTemplate = null) =>
+            (messageTemplate ?? _options.MessageTemplate ?? string.Empty)
                 .Replace("{otp}", otp ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                 .Replace("{portal}", _options.PortalName ?? "EMIS", StringComparison.OrdinalIgnoreCase);
 
@@ -40,7 +42,8 @@ namespace EMISAPIS.Helpers
             string mobile,
             string otp,
             string templateId,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? messageTemplate = null)
         {
             if (!_options.Enabled)
                 return (true, "OTP SMS gateway disabled — OTP stored in database only.");
@@ -48,10 +51,12 @@ namespace EMISAPIS.Helpers
             if (string.IsNullOrWhiteSpace(mobile) || mobile.Trim() == "0")
                 return (false, "Mobile number is missing.");
 
-            if (string.IsNullOrWhiteSpace(_options.Username)
+            var useWs = !string.IsNullOrWhiteSpace(_options.WsUrl);
+            if (!useWs
+                && (string.IsNullOrWhiteSpace(_options.Username)
                 || string.IsNullOrWhiteSpace(_options.Password)
                 || string.IsNullOrWhiteSpace(_options.SecureKey)
-                || string.IsNullOrWhiteSpace(_options.SenderId))
+                || string.IsNullOrWhiteSpace(_options.SenderId)))
             {
                 return (false, "OtpSms credentials are incomplete in configuration.");
             }
@@ -59,14 +64,12 @@ namespace EMISAPIS.Helpers
             if (string.IsNullOrWhiteSpace(templateId))
                 return (false, "OTP SMS template id is missing.");
 
-            var message = BuildMessage(otp);
+            var message = BuildMessage(otp, messageTemplate);
             try
             {
-                var responseBody = await PostOtpMessageAsync(
-                    mobile.Trim(),
-                    message,
-                    templateId.Trim(),
-                    cancellationToken);
+                var responseBody = useWs
+                    ? await PostViaWebServiceAsync(mobile.Trim(), message, templateId.Trim(), cancellationToken)
+                    : await PostOtpMessageAsync(mobile.Trim(), message, templateId.Trim(), cancellationToken);
                 _logger.LogInformation("OTP SMS gateway response for {MobileMask}: {Response}",
                     MaskMobile(mobile),
                     Truncate(responseBody, 200));
@@ -77,6 +80,98 @@ namespace EMISAPIS.Helpers
                 _logger.LogError(ex, "OTP SMS gateway failed for {MobileMask}", MaskMobile(mobile));
                 return (false, ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Sends a mail through the legacy SMS/mail web service (WSSmsEmail.Service.SendMail),
+        /// as EMSRole does next to every OTP SMS. Needs <see cref="OtpSmsOptions.WsUrl"/>.
+        /// </summary>
+        public async Task<(bool Sent, string Detail)> TrySendMailAsync(
+            string email,
+            string subject,
+            string body,
+            string recipientName,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_options.Enabled)
+                return (true, "OTP gateway disabled — mail not sent.");
+            if (string.IsNullOrWhiteSpace(_options.WsUrl))
+                return (false, "OtpSms__WsUrl is not configured — mail not sent.");
+            if (string.IsNullOrWhiteSpace(email) || email.Trim() == "-")
+                return (false, "Email is missing.");
+            try
+            {
+                var result = await CallWebServiceAsync("SendMail", new[]
+                {
+                    ("SupplierEmail", email.Trim()),
+                    ("mSubject", subject),
+                    ("mailBody", body),
+                    ("smsTo", recipientName ?? string.Empty),
+                }, cancellationToken);
+                _logger.LogInformation("OTP mail web service response: {Response}", Truncate(result, 200));
+                // ponytail: the service answers "Not Send" on failure; success text is not documented,
+                // so anything empty or containing "not" counts as failed.
+                var ok = result.Length > 0 && result.IndexOf("not", StringComparison.OrdinalIgnoreCase) < 0;
+                return (ok, result);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "OTP mail web service failed");
+                return (false, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Legacy live path: EMSRole LoginEmsSUP → WSSmsEmail.Service.sendsmsHIMIS (SOAP 1.1).
+        /// The web service holds the working mGov credentials.
+        /// </summary>
+        private async Task<string> PostViaWebServiceAsync(
+            string mobile,
+            string message,
+            string templateId,
+            CancellationToken cancellationToken)
+        {
+            var result = await CallWebServiceAsync("sendsmsHIMIS", new[]
+            {
+                ("mobile", mobile),
+                ("sms", message.Trim()),
+                ("mtemplateid", templateId),
+            }, cancellationToken);
+            // Same rule as the direct gateway: only "402,MsgID = …" means submitted.
+            if (!result.StartsWith("402", StringComparison.Ordinal))
+                throw new InvalidOperationException($"SMS gateway rejected: {Truncate(result, 300)}");
+            return result;
+        }
+
+        /// <summary>SOAP 1.1 call to the WSSmsEmail web service; returns the &lt;{method}Result&gt; text.</summary>
+        private async Task<string> CallWebServiceAsync(
+            string method,
+            (string Name, string Value)[] args,
+            CancellationToken cancellationToken)
+        {
+            var ns = string.IsNullOrWhiteSpace(_options.WsNamespace)
+                ? "http://141.148.193.157/ws_stock/"
+                : _options.WsNamespace.Trim();
+            var sb = new StringBuilder()
+                .Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                .Append("<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body>")
+                .Append($"<{method} xmlns=\"{SecurityElement.Escape(ns)}\">");
+            foreach (var (name, value) in args)
+                sb.Append($"<{name}>{SecurityElement.Escape(value)}</{name}>");
+            sb.Append($"</{method}></soap:Body></soap:Envelope>");
+
+            var client = _httpClientFactory.CreateClient(nameof(OtpSmsService));
+            using var request = new HttpRequestMessage(HttpMethod.Post, _options.WsUrl!.Trim())
+            {
+                Content = new StringContent(sb.ToString(), Encoding.UTF8, "text/xml"),
+            };
+            request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{ns}{method}\"");
+            using var response = await client.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"SMS web service HTTP {(int)response.StatusCode}: {Truncate(body, 300)}");
+
+            return XDocument.Parse(body).Descendants(XName.Get(method + "Result", ns)).FirstOrDefault()?.Value?.Trim() ?? string.Empty;
         }
 
         private async Task<string> PostOtpMessageAsync(
@@ -112,6 +207,10 @@ namespace EMISAPIS.Helpers
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
                 throw new InvalidOperationException($"SMS gateway HTTP {(int)response.StatusCode}: {Truncate(body, 300)}");
+            // ponytail: mGov returns HTTP 200 even on failure ("401 : Credentials Incorrect");
+            // only "402,MsgID = …" means submitted. Update if the gateway adds other success codes.
+            if (!body.TrimStart().StartsWith("402", StringComparison.Ordinal))
+                throw new InvalidOperationException($"SMS gateway rejected: {Truncate(body.Trim(), 300)}");
             return body;
         }
 

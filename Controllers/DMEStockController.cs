@@ -12,9 +12,11 @@ namespace EMISAPIS.Controllers
     public class DMEStockController : ControllerBase
     {
         private readonly string _connectionString;
+        private readonly OtpSmsService _otpSms;
 
-        public DMEStockController(IConfiguration configuration)
+        public DMEStockController(IConfiguration configuration, OtpSmsService otpSms)
         {
+            _otpSms = otpSms;
             _connectionString = configuration.GetConnectionString("DefaultConnection")
                 ?? throw new InvalidOperationException("DefaultConnection missing.");
         }
@@ -1305,17 +1307,11 @@ VALUES(@ExistingItemId, GETDATE(), @Status, @Remark, GETDATE(), @LocationId, @We
                 return StatusCode(500, new { message = "Error storing OTP.", detail = ex.Message });
             }
 
-            try
-            {
-                var message = $"Your OTP for COVID Equipment Progress entry is {otp}. - CGMSC";
-                using var sms = new System.Net.Http.HttpClient();
-                // Best-effort SMS dispatch (log failure only).
-                await sms.GetStringAsync($"https://api.msg91.com/api/sendhttp.php?mobiles={mobileNo}&message={Uri.EscapeDataString(message)}&sender=CGMSCL&route=4&country=91");
-            }
-            catch
-            {
-                // SMS dispatch is best-effort; progress entry still allowed via OTP stored in DB.
-            }
+            // ProgressDetail.aspx sendsms: mGov DLT, "OTP for submission" text, template 1407163911599431374.
+            var templateId = _otpSms.Options.Templates?.IndentFinalize ?? "1407163911599431374";
+            var (sent, detail) = await _otpSms.TrySendOtpAsync(mobileNo, otp, templateId);
+            if (!sent && _otpSms.Options.Enabled)
+                return StatusCode(502, new { message = "OTP saved but SMS gateway failed. Please retry.", detail });
 
             return Ok(new NodalOtpResponse { Success = true, Message = "OTP sent successfully." });
         }

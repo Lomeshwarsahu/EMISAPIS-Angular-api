@@ -40,6 +40,15 @@ namespace EMISAPIS.DTOS
         public string PerformanceEntryDt { get; set; } = "";
     }
 
+    public class PerformanceSendOtpDto
+    {
+        public int UserId { get; set; }
+        /// <summary>1 = tender leavy, 2 = PO performance (masOTPTable.ServiceType).</summary>
+        public int ServiceType { get; set; }
+        /// <summary>TenderId for type 1, PoId for type 2.</summary>
+        public int RefId { get; set; }
+    }
+
     public class UpdateTenderLeavyDto
     {
         public int TenderId { get; set; }
