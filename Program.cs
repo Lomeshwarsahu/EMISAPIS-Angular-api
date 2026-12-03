@@ -151,6 +151,36 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+
+
+
+Console.WriteLine("========== OTP CONFIG CHECK ==========");
+
+Console.WriteLine($"Environment: {builder.Environment.EnvironmentName}");
+
+Console.WriteLine($"OTP Enabled: {builder.Configuration.GetValue<bool>("OtpSms:Enabled")}");
+
+Console.WriteLine($"Gateway URL: {builder.Configuration["OtpSms:GatewayUrl"]}");
+
+Console.WriteLine($"WS URL: {builder.Configuration["OtpSms:WsUrl"]}");
+
+Console.WriteLine($"Username: {builder.Configuration["OtpSms:Username"]}");
+
+Console.WriteLine($"Sender ID: {builder.Configuration["OtpSms:SenderId"]}");
+
+Console.WriteLine($"Service Type: {builder.Configuration["OtpSms:ServiceType"]}");
+
+Console.WriteLine($"Portal Name: {builder.Configuration["OtpSms:PortalName"]}");
+
+Console.WriteLine($"Password Loaded: {!string.IsNullOrWhiteSpace(builder.Configuration["OtpSms:Password"])}");
+
+Console.WriteLine($"SecureKey Loaded: {!string.IsNullOrWhiteSpace(builder.Configuration["OtpSms:SecureKey"])}");
+
+Console.WriteLine($"SupplierAuth Template: {builder.Configuration["OtpSms:Templates:SupplierAuth"]}");
+
+Console.WriteLine("======================================");
+
+
 // ==========================================
 // 🛑 Sabhi services add hone ke BAAD app build hoti hai
 // ==========================================

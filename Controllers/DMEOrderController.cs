@@ -1549,6 +1549,9 @@ FROM dbo.users WHERE user_id = @UserId";
                         return NotFound(new { message = "User not found." });
                 }
 
+                
+
+
                 var smsContent = _otpSms.BuildMessage(otp);
                 var templateId = _otpSms.Options.Templates?.SupplierAuth ?? "1407163911599431374";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
