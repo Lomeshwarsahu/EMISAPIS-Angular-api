@@ -8,10 +8,14 @@ namespace EMISAPIS.Controllers
     public class FileViewerController : Controller
     {
         private readonly MongoService _mongoService;
+        private readonly IConfiguration _config;
+        private readonly IWebHostEnvironment _env;
 
-        public FileViewerController()
+        public FileViewerController(IConfiguration config, IWebHostEnvironment env)
         {
             _mongoService = new MongoService();
+            _config = config;
+            _env = env;
         }
 
         [HttpGet("view")]
@@ -53,13 +57,10 @@ namespace EMISAPIS.Controllers
         public IActionResult GetPdf(int convId)
         {
             
-            string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "Tender", "UploadConv");
+            string fileName = $"Conv680_{convId}.pdf";
+            string? fullPath = LegacyFileRoot.FindTenderUploadConvFile(_config, _env, fileName);
 
-           
-            string fileName = $"Conv680_{convId}.pdf"; 
-            string fullPath = Path.Combine(folderPath, fileName);
-
-            if (!System.IO.File.Exists(fullPath))
+            if (fullPath == null)
             {
                 return NotFound("File Not Found " + fullPath);
             }
@@ -71,12 +72,10 @@ namespace EMISAPIS.Controllers
         [HttpGet("ViewPdf/{convId}")]
         public IActionResult ViewPdf(int convId)
         {
-            string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "Tender", "UploadConv");
-
             string fileName = $"Conv680_{convId}.pdf";
-            string fullPath = Path.Combine(folderPath, fileName);
+            string? fullPath = LegacyFileRoot.FindTenderUploadConvFile(_config, _env, fileName);
 
-            if (!System.IO.File.Exists(fullPath))
+            if (fullPath == null)
             {
                 return NotFound("File Not Found.");
             }

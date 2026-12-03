@@ -138,16 +138,21 @@ ORDER BY {schema.CategoryNameColumn}";
         {
             try
             {
-                var meta = await GetUploadMetaAsync(itemId);
-                if (meta == null)
+                var rows = await GetUploadRowsAsync(itemId);
+                if (rows.Count == 0)
                     return NotFound(new { message = "File not found." });
 
-                var physicalPath = Path.Combine(_specificationRoot, meta.Value.FileName);
-                if (!System.IO.File.Exists(physicalPath))
-                    return NotFound(new { message = "File not found on disk." });
-
-                var downloadName = "E_cgmscEMSRoleSpecification" + meta.Value.FileName;
-                return PhysicalFile(physicalPath, "application/pdf", downloadName);
+                // Legacy uploads only INSERTed (never deleted), from two pages with different names
+                // (report_specification → "<itemId>.pdf", RCDetailReport → "<contractItemId>-<itemId>.pdf"),
+                // and legacy download took an arbitrary first row → sometimes the wrong/missing file.
+                // Take the first row whose file really exists; rows are ordered "<itemId>.pdf" first.
+                foreach (var (_, fileName) in rows)
+                {
+                    var physicalPath = Path.Combine(_specificationRoot, Path.GetFileName(fileName));
+                    if (System.IO.File.Exists(physicalPath))
+                        return PhysicalFile(physicalPath, "application/pdf", "E_cgmscEMSRoleSpecification" + Path.GetFileName(fileName));
+                }
+                return NotFound(new { message = "File not found on disk." });
             }
             catch (SqlException ex)
             {
@@ -405,14 +410,16 @@ WHERE 1=1";
             return list;
         }
 
-        private async Task<(string FolderName, string FileName)?> GetUploadMetaAsync(int itemId)
+        /// <summary>All masitems_upload rows for the item; "&lt;itemId&gt;.pdf" (current upload page) first.</summary>
+        private async Task<List<(string FolderName, string FileName)>> GetUploadRowsAsync(int itemId)
         {
+            var rows = new List<(string, string)>();
             await using var conn = new SqlConnection(_connectionString);
             await conn.OpenAsync();
             var schema = await GetSchemaAsync(conn);
 
             if (!schema.HasUploadTable)
-                return null;
+                return rows;
 
             var fileCol = await ColumnExistsAsync(conn, "masitems_upload", "file_name")
                 ? "file_name"
@@ -421,19 +428,21 @@ WHERE 1=1";
             var sql = $@"
 SELECT upload_folder_name, {fileCol} AS file_name
 FROM dbo.masitems_upload
-WHERE item_id = @ItemId";
+WHERE item_id = @ItemId AND ISNULL({fileCol}, '') <> ''
+ORDER BY CASE WHEN {fileCol} = @PreferredName THEN 0 ELSE 1 END";
 
             await using var cmd = new SqlCommand(sql, conn);
             cmd.Parameters.AddWithValue("@ItemId", itemId);
+            cmd.Parameters.AddWithValue("@PreferredName", $"{itemId}.pdf");
 
             await using var reader = await cmd.ExecuteReaderAsync();
-            if (!await reader.ReadAsync())
-                return null;
-
-            return (
-                reader["upload_folder_name"]?.ToString() ?? UploadFolderName,
-                reader["file_name"]?.ToString() ?? $"{itemId}.pdf"
-            );
+            while (await reader.ReadAsync())
+            {
+                rows.Add((
+                    reader["upload_folder_name"]?.ToString() ?? UploadFolderName,
+                    reader["file_name"]?.ToString() ?? $"{itemId}.pdf"));
+            }
+            return rows;
         }
 
         private async Task<ReportSpecificationSummaryDto> QuerySummaryAsync(int categoryId)
