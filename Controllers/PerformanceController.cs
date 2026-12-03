@@ -15,10 +15,85 @@ namespace EMISAPIS.Controllers
     public class PerformanceController : ControllerBase
     {
         private readonly IConfiguration _config;
+        private readonly OtpSmsService _otpSms;
 
-        public PerformanceController(IConfiguration config)
+        public PerformanceController(IConfiguration config, OtpSmsService otpSms)
         {
             _config = config;
+            _otpSms = otpSms;
+        }
+
+        /// <summary>
+        /// Performancecertificate.aspx lnkOtp / lnkOtpPO (smsmail.GetOTPForLeavy / GetOTPForPOPerformance).
+        /// serviceType 1 = tender leavy (refId = tenderId), 2 = PO performance (refId = poId).
+        /// Text + DLT template come from masOTPTable.
+        /// </summary>
+        [HttpPost("SendOtp")]
+        public async Task<IActionResult> SendOtp([FromBody] PerformanceSendOtpDto dto)
+        {
+            if (dto == null || dto.UserId <= 0 || dto.RefId <= 0 || (dto.ServiceType != 1 && dto.ServiceType != 2))
+                return BadRequest(new { message = "userId, refId and serviceType (1 or 2) are required." });
+
+            using var conn = new SqlConnection(ConnStr);
+            await conn.OpenAsync();
+
+            string mobile;
+            using (var cmd = new SqlCommand("SELECT storeOfficerMob FROM users WHERE user_id = @uid", conn))
+            {
+                cmd.Parameters.AddWithValue("@uid", dto.UserId);
+                mobile = ((await cmd.ExecuteScalarAsync())?.ToString() ?? "").Trim();
+            }
+            if (mobile.Length != 10)
+                return BadRequest(new { message = "No valid mobile number registered for this user." });
+
+            string text, para2, para3, templateId;
+            using (var cmd = new SqlCommand("SELECT TemplateID, text, para2, para3 FROM masOTPTable WHERE ServiceType = @st", conn))
+            {
+                cmd.Parameters.AddWithValue("@st", dto.ServiceType);
+                using var r = await cmd.ExecuteReaderAsync();
+                if (!await r.ReadAsync())
+                    return StatusCode(500, new { message = "OTP template not found in masOTPTable." });
+                templateId = r["TemplateID"]?.ToString() ?? "";
+                text = r["text"]?.ToString() ?? "";
+                para2 = r["para2"]?.ToString() ?? "";
+                para3 = r["para3"]?.ToString() ?? "";
+            }
+            var parts = text.Split(',');
+            if (parts.Length < 4)
+                return StatusCode(500, new { message = "masOTPTable text is not in the expected format." });
+
+            var otp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000).ToString();
+            var msg = otp + parts[1] + para2 + parts[2] + para3 + parts[3];
+
+            using (var cmd = new SqlCommand("UPDATE users SET OTP = @otp WHERE user_id = @uid", conn))
+            {
+                cmd.Parameters.AddWithValue("@otp", otp);
+                cmd.Parameters.AddWithValue("@uid", dto.UserId);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId, messageTemplate: msg);
+            if (!sent && _otpSms.Options.Enabled)
+                return StatusCode(502, new { message = "OTP saved but SMS gateway failed. Please retry.", detail });
+
+            try
+            {
+                var refCol = dto.ServiceType == 1 ? "tender_id" : "poid";
+                using var log = new SqlCommand(
+                    $"INSERT INTO smslog(mobno, sms, entrydate, module, {refCol}, OTP) VALUES(@mob, @sms, GETDATE(), @st, @ref, @otp)", conn);
+                log.Parameters.AddWithValue("@mob", mobile);
+                log.Parameters.AddWithValue("@sms", msg);
+                log.Parameters.AddWithValue("@st", dto.ServiceType.ToString());
+                log.Parameters.AddWithValue("@ref", dto.RefId);
+                log.Parameters.AddWithValue("@otp", otp);
+                await log.ExecuteNonQueryAsync();
+            }
+            catch (SqlException)
+            {
+                // smslog is audit only; schema may differ per server.
+            }
+
+            return Ok(new { message = "OTP sent to mobile ********" + mobile[^3..] });
         }
 
         private string ConnStr => _config.GetConnectionString("DefaultConnection");

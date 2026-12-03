@@ -13,6 +13,15 @@ namespace EMISAPIS.Helpers
 
         public string GatewayUrl { get; set; } = "https://msdgweb.mgov.gov.in/esms/sendsmsrequestDLT";
 
+        /// <summary>
+        /// When set, SMS goes through the legacy SMS web service (WSSmsEmail sendsmsHIMIS),
+        /// e.g. https://dpdmis.in/Ws_stock/Service.asmx — Username/Password/SecureKey are then not needed.
+        /// </summary>
+        public string? WsUrl { get; set; }
+
+        /// <summary>SOAP namespace of the SMS web service.</summary>
+        public string WsNamespace { get; set; } = "http://141.148.193.157/ws_stock/";
+
         public string Username { get; set; } = string.Empty;
 
         public string Password { get; set; } = string.Empty;
@@ -30,13 +39,19 @@ namespace EMISAPIS.Helpers
         public string MessageTemplate { get; set; } =
             "OTP for submission in {portal} is {otp}. Please do not share with anyone.";
 
+        /// <summary>
+        /// Supplier login OTP body — must match DLT template <see cref="OtpSmsTemplateIds.SupplierAuth"/>.
+        /// Legacy live LoginEmsSUP.btnSendOTP_Click uses the "submission" text (sendsmsHIMIS).
+        /// </summary>
+        public string LoginMessageTemplate { get; set; } = "OTP for submission in {portal} is {otp}. Please do not share with anyone.";
+
         public OtpSmsTemplateIds Templates { get; set; } = new();
     }
 
     public class OtpSmsTemplateIds
     {
-        /// <summary>LoginEmsSUP / supplier auth DLT template.</summary>
-        public string SupplierAuth { get; set; } = "1407162263151118865";
+        /// <summary>LoginEmsSUP.btnSendOTP_Click DLT template (live legacy).</summary>
+        public string SupplierAuth { get; set; } = "1407163911599431374";
 
         /// <summary>DMEFACADDIndent finalize DLT template.</summary>
         public string IndentFinalize { get; set; } = "1407163911599431374";
