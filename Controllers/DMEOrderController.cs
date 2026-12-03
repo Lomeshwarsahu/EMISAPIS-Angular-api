@@ -1568,6 +1568,9 @@ FROM dbo.users WHERE user_id = @UserId";
                         return NotFound(new { message = "User not found." });
                 }
 
+                
+
+
                 var smsContent = _otpSms.BuildMessage(otp);
                 // ChangePasswordForcefully.aspx uses the "submission" DLT template, not the supplier login one.
                 var templateId = _otpSms.Options.Templates?.IndentFinalize ?? "1407163911599431374";
