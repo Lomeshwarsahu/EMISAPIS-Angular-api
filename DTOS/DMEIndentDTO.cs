@@ -267,4 +267,12 @@ namespace EMISAPIS.DTOS
         public string ItemName { get; set; } = string.Empty;
     }
 
+    public class UpdateDirApproveQtyRequestDto
+    {
+        public int IndentId { get; set; }
+        public int IndentItemId { get; set; }
+        public decimal DirApproveQty { get; set; }
+    }
+
+
 }
