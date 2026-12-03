@@ -1896,7 +1896,11 @@ ORDER BY m.item_name, l.location_name";
             }
         }
 
-        private string? ResolveIndentPhysicalPath(string dbPath, string fileName)
+        private string? ResolveIndentPhysicalPath(string dbPath, string fileName) =>
+            IndentPathCandidates(dbPath, fileName).FirstOrDefault(System.IO.File.Exists);
+
+        /// <summary>Every place an indent/attachment file is looked for, in order.</summary>
+        private List<string> IndentPathCandidates(string dbPath, string fileName)
         {
             var candidates = new List<string>();
 
@@ -1918,8 +1922,8 @@ ORDER BY m.item_name, l.location_name";
                 else if (cleaned.StartsWith("~", StringComparison.Ordinal))
                     cleaned = cleaned[1..].TrimStart('/');
 
-                if (Path.IsPathRooted(dbPath.Trim()) && System.IO.File.Exists(dbPath.Trim()))
-                    return Path.GetFullPath(dbPath.Trim());
+                if (Path.IsPathRooted(dbPath.Trim()))
+                    addCandidate(dbPath.Trim());
 
                 addCandidate(Path.Combine(_emsRoleRoot, cleaned.Replace('/', Path.DirectorySeparatorChar)));
                 addCandidate(Path.Combine(_indentUploadsRoot, Path.GetFileName(cleaned)));
@@ -1933,7 +1937,7 @@ ORDER BY m.item_name, l.location_name";
                 addCandidate(Path.Combine(_emsRoleRoot, "Uploads", name));
             }
 
-            return candidates.FirstOrDefault(System.IO.File.Exists);
+            return candidates;
         }
 
         /// <summary>
