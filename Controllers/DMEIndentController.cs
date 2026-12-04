@@ -606,18 +606,12 @@ ORDER BY a.indentdate DESC";
         }
 
 
-
-
-
         [HttpPost("FreezeAndSendToCGMSC")]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> FreezeAndSendToCGMSC([FromForm] FreezeAndSendToCgmscRequestDto request)
         {
             if (request == null || request.IndentId <= 0)
                 return BadRequest(new { message = "Invalid Indent ID." });
-
-            if (string.IsNullOrEmpty(request.Otp))
-                return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
 
             string filePath = string.Empty;
             bool everyThingOkForUpload = false;
@@ -669,7 +663,7 @@ ORDER BY a.indentdate DESC";
                     string strUpdate = @"update mas_item_indent set dirappqty=facility_ind_qty,IsDEPApproved='Y',status = 'C'  where dirappqty is null and indentid=" + id;
 
                     string strinsert = @"insert into MAS_DEPApproval(indentid,dispatchno,dispatchdate,entrydate,filepath,filename,ApprovedBY) 
-                      values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
+              values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
 
                     string strAproUp = "update mas_indentfacility set Isapproved='Y',approvedDT= GETDATE()  where indentid= " + id;
 
@@ -724,6 +718,123 @@ ORDER BY a.indentdate DESC";
             // Apne existing saveIndentItemsinCons(id) ka logic yahan rakhein
             return true;
         }
+
+
+        //[HttpPost("FreezeAndSendToCGMSC")]
+        //[Consumes("multipart/form-data")]
+        //public async Task<IActionResult> FreezeAndSendToCGMSC([FromForm] FreezeAndSendToCgmscRequestDto request)
+        //{
+        //    if (request == null || request.IndentId <= 0)
+        //        return BadRequest(new { message = "Invalid Indent ID." });
+
+        //    if (string.IsNullOrEmpty(request.Otp))
+        //        return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
+
+        //    string filePath = string.Empty;
+        //    bool everyThingOkForUpload = false;
+
+        //    if (request.LetterFile != null && request.LetterFile.Length > 0)
+        //    {
+        //        string fileExtension = Path.GetExtension(request.LetterFile.FileName);
+        //        if (fileExtension.ToLower() == ".pdf")
+        //        {
+        //            if (request.LetterFile.Length <= 2000000)
+        //            {
+        //                everyThingOkForUpload = true;
+        //            }
+        //            else
+        //            {
+        //                return BadRequest(new { message = "You can't upload file more then 2 mb." });
+        //            }
+        //        }
+        //        else
+        //        {
+        //            return BadRequest(new { message = "Please upload pdf file only" });
+        //        }
+        //    }
+        //    else
+        //    {
+        //        return BadRequest(new { message = "Please Select Document to Upload." });
+        //    }
+
+        //    if (everyThingOkForUpload == true)
+        //    {
+        //        string id = request.IndentId.ToString();
+
+        //        string indentcode = "ID" + DateTime.Now.Day.ToString() + DateTime.Now.Month.ToString() + DateTime.Now.ToString("yy") + "/" + id.ToString();
+        //        string replacedIndentCode = indentcode.Replace("/", "_");
+        //        string fileName = replacedIndentCode + "_indentDoc" + ".pdf";
+        //        filePath = "~/Uploads/" + fileName;
+
+        //        string uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
+        //        Directory.CreateDirectory(uploadsFolder);
+        //        string physicalPath = Path.Combine(uploadsFolder, fileName);
+
+        //        using (var stream = new FileStream(physicalPath, FileMode.Create))
+        //        {
+        //            await request.LetterFile.CopyToAsync(stream);
+        //        }
+
+        //        if (SaveIndentItemsInCons(id))
+        //        {
+        //            string strUpdate = @"update mas_item_indent set dirappqty=facility_ind_qty,IsDEPApproved='Y',status = 'C'  where dirappqty is null and indentid=" + id;
+
+        //            string strinsert = @"insert into MAS_DEPApproval(indentid,dispatchno,dispatchdate,entrydate,filepath,filename,ApprovedBY) 
+        //              values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
+
+        //            string strAproUp = "update mas_indentfacility set Isapproved='Y',approvedDT= GETDATE()  where indentid= " + id;
+
+        //            string strgetdir = " select directorate_id from mas_indentfacility where indentid = " + id;
+
+        //            int directorate_id = 0;
+
+        //            using (SqlConnection conn = new SqlConnection(_connectionString))
+        //            {
+        //                await conn.OpenAsync();
+
+        //                using (SqlCommand cmd1 = new SqlCommand(strUpdate, conn))
+        //                    await cmd1.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd2 = new SqlCommand(strinsert, conn))
+        //                    await cmd2.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd3 = new SqlCommand(strAproUp, conn))
+        //                    await cmd3.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd4 = new SqlCommand(strgetdir, conn))
+        //                {
+        //                    object? dirObj = await cmd4.ExecuteScalarAsync();
+        //                    if (dirObj != null && dirObj != DBNull.Value)
+        //                    {
+        //                        directorate_id = Convert.ToInt32(dirObj);
+        //                    }
+        //                }
+        //            }
+
+        //            return Ok(new
+        //            {
+        //                message = "Uploaded Successfully.",
+        //                directorateId = directorate_id,
+        //                filePath = filePath,
+        //                fileName = fileName
+        //            });
+        //        }
+        //        else
+        //        {
+        //            return StatusCode(500, new { message = "Failed to Upload ,Please Retry" });
+        //        }
+        //    }
+        //    else
+        //    {
+        //        return BadRequest(new { message = "Somthing Wrong in Uploading" });
+        //    }
+        //}
+
+        //private bool SaveIndentItemsInCons(string id)
+        //{
+        //    // Apne existing saveIndentItemsinCons(id) ka logic yahan rakhein
+        //    return true;
+        //}
 
 
         [HttpGet("GetSavedConsigneeIndentItems/{indentId:int}")]
