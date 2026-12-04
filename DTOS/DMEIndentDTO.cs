@@ -83,6 +83,8 @@ namespace EMISAPIS.DTOS
         public string ItemName { get; set; } = string.Empty;
         public string ItemNameDisplay { get; set; } = string.Empty;
         public decimal ApproxRate { get; set; }
+        /// <summary>Equipment category (maseqpcat.eqpcatname via masitems.eqpcatid); empty when not mapped.</summary>
+        public string CategoryName { get; set; } = string.Empty;
     }
 
     public class FacilityIndentDeptRowDto

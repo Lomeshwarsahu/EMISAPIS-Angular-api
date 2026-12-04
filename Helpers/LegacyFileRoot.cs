@@ -18,5 +18,37 @@ namespace EMISAPIS.Helpers
                 ? configured
                 : Path.Combine(env.ContentRootPath, configured));
         }
+
+        /// <summary>Tender conversion letters: &lt;LegacyRoot&gt;/Tender/UploadConv (legacy "~/Tender/UploadConv/").</summary>
+        public static string TenderUploadConv(IConfiguration configuration, IWebHostEnvironment env) =>
+            Path.Combine(Resolve(configuration, env), "Tender", "UploadConv");
+
+        /// <summary>
+        /// Path of a Tender/UploadConv file: legacy root first, then the old API wwwroot copy
+        /// (files saved there before the uploads moved to the legacy root). Null when missing.
+        /// </summary>
+        public static string? FindTenderUploadConvFile(IConfiguration configuration, IWebHostEnvironment env, string fileName)
+        {
+            foreach (var folder in new[]
+            {
+                TenderUploadConv(configuration, env),
+                Path.Combine(env.ContentRootPath, "wwwroot", "Tender", "UploadConv"),
+            })
+            {
+                var full = Path.Combine(folder, fileName);
+                if (File.Exists(full))
+                    return full;
+            }
+            return null;
+        }
+
+        /// <summary>PO extension docs: FileStorage:PoExtensionPath, else &lt;LegacyRoot&gt;/PO_Ext_Docs.</summary>
+        public static string PoExtensionDocs(IConfiguration configuration, IWebHostEnvironment env)
+        {
+            var configured = configuration["FileStorage:PoExtensionPath"];
+            return string.IsNullOrWhiteSpace(configured)
+                ? Path.GetFullPath(Path.Combine(Resolve(configuration, env), "PO_Ext_Docs"))
+                : Path.GetFullPath(configured);
+        }
     }
 }

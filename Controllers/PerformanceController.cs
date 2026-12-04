@@ -737,9 +737,8 @@ order by l.location_id";
                     });
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine($"[PerformanceController] GetChequePrepGrid handled exception: {ex.Message}");
             }
             return Ok(list);
         }
@@ -759,9 +758,8 @@ order by l.location_id";
                 cmd.Parameters.AddWithValue("@pid", dto.PaymentId);
                 cmd.ExecuteNonQuery();
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine($"[PerformanceController] UpdateChequeInfo handled exception: {ex.Message}");
             }
             return Ok(new { message = "Cheque info updated successfully" });
         }
