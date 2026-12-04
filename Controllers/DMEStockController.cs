@@ -1311,7 +1311,7 @@ VALUES(@ExistingItemId, GETDATE(), @Status, @Remark, GETDATE(), @LocationId, @We
             var templateId = _otpSms.Options.Templates?.IndentFinalize ?? "1407163911599431374";
             var (sent, detail) = await _otpSms.TrySendOtpAsync(mobileNo, otp, templateId);
             if (!sent && _otpSms.Options.Enabled)
-                return StatusCode(502, new { message = "OTP saved but SMS gateway failed. Please retry.", detail });
+                return StatusCode(502, OtpSmsService.FailureBody(detail));
 
             return Ok(new NodalOtpResponse { Success = true, Message = "OTP sent successfully." });
         }

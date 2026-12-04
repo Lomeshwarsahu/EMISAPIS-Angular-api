@@ -679,7 +679,7 @@ ORDER BY a.indentdate DESC";
                 if (!await TableHasColumnsAsync(conn, "mas_indentfacility", "MHID", "SHID"))
                     return StatusCode(500, new { message = "Database update pending: mas_indentfacility needs MHID and SHID columns (see DME database-documentation)." });
 
-                // Fund head must be an active Finance head; a sub head is required when that head has active sub heads.
+                // Fund head must be an active Finance head; sub head is optional (SHID 0 = none), but if given it must be an active sub head of that head.
                 const string headSql = @"
 SELECT
     (SELECT COUNT(*) FROM dbo.Mas_MainHead WHERE MHID = @MHID AND ISNULL(IsActive, 'Active') = 'Active') AS MainOk,
@@ -693,8 +693,8 @@ SELECT
                     await hr.ReadAsync();
                     if (Convert.ToInt32(hr["MainOk"]) == 0)
                         return BadRequest(new { message = "Select a valid Fund Head." });
-                    if (Convert.ToInt32(hr["SubCount"]) > 0 && Convert.ToInt32(hr["SubOk"]) == 0)
-                        return BadRequest(new { message = "Select a Sub Head for the selected Fund Head." });
+                    if (req.SHID > 0 && Convert.ToInt32(hr["SubCount"]) > 0 && Convert.ToInt32(hr["SubOk"]) == 0)
+                        return BadRequest(new { message = "Selected Sub Head is not valid for the selected Fund Head." });
                     if (Convert.ToInt32(hr["SubCount"]) == 0 && req.SHID > 0)
                         return BadRequest(new { message = "Selected Fund Head has no Sub Heads." });
                 }
@@ -1328,11 +1328,7 @@ FROM dbo.users WHERE user_id = @UserId";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
-                    return StatusCode(502, new
-                    {
-                        message = "OTP saved but SMS gateway failed. Please retry or check OtpSms settings.",
-                        detail,
-                    });
+                    return StatusCode(502, OtpSmsService.FailureBody(detail));
                 }
 
                 var mobileMask = mobile.Length >= 4 ? "xxxxxx" + mobile[^4..] : mobile;
@@ -1565,11 +1561,7 @@ FROM dbo.users WHERE user_id = @UserId";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
-                    return StatusCode(502, new
-                    {
-                        message = "OTP saved but SMS gateway failed. Please retry or check OtpSms settings.",
-                        detail,
-                    });
+                    return StatusCode(502, OtpSmsService.FailureBody(detail));
                 }
 
                 return Ok(new { message = "OTP is sent to Your Mobile Number." });

@@ -74,7 +74,7 @@ namespace EMISAPIS.Controllers
 
             var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId, messageTemplate: msg);
             if (!sent && _otpSms.Options.Enabled)
-                return StatusCode(502, new { message = "OTP saved but SMS gateway failed. Please retry.", detail });
+                return StatusCode(502, OtpSmsService.FailureBody(detail));
 
             try
             {
