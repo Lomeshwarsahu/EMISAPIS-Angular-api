@@ -245,7 +245,28 @@ public class IndentConsolidationReportDto
         public DateTime? CreatedOn { get; set; } // A.CreatedOn
     }
 
-public class SaveIndentConsolidationRequestDto
+
+    public class ApprovedFacilityIndentReportDto
+    {
+        public string Description { get; set; } = string.Empty;
+        public int IndentId { get; set; }
+        public int LocationId { get; set; }
+        public int DirectorateId { get; set; }
+        public int FinancialYearId { get; set; }
+        public string ConsolidatedDate { get; set; } = string.Empty;
+        public decimal FinalQty { get; set; }
+        public int NosIndentQty { get; set; }
+        public string EStatus { get; set; } = string.Empty;
+        public string UploadStatus { get; set; } = string.Empty;
+        public string UserName { get; set; } = string.Empty;
+        public int UserId { get; set; }
+        public string DirApproved { get; set; } = string.Empty;
+        public string DispatchNo { get; set; } = string.Empty;
+        public DateTime? DispatchDT { get; set; }
+        public string? CgmscApp { get; set; }
+    }
+
+    public class SaveIndentConsolidationRequestDto
     {
         public int FundId { get; set; } // ddlFund.SelectedValue
         public string IndentDescription { get; set; } = string.Empty; // txtIndentDescription.Text (Letter No)

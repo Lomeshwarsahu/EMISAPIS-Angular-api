@@ -1,4 +1,6 @@
-﻿using EMISAPIS.DTOS;
+﻿using DotNetEnv;
+using EMISAPIS.DTOS;
+using EMISAPIS.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.IdentityModel.Tokens;
@@ -6,8 +8,10 @@ using MongoDB.Driver.Core.Configuration;
 using System.Data;
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
+using System.IO;
 using System.Net.NetworkInformation;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace EMISAPIS.Controllers
 {
@@ -1289,9 +1293,119 @@ namespace EMISAPIS.Controllers
 
             return Ok(resultList);
         }
+
+        [HttpGet("GetConsolidationAprovReport")]
+        public async Task<IActionResult> GetConsolidationAprovReport(
+    [FromQuery] int yearId,
+    [FromQuery] int directorateId,
+    [FromQuery] int userId)
+        {
+            if (yearId <= 0 || directorateId <= 0 || userId <= 0)
+            {
+                return BadRequest(new { message = "Please provide valid Financial Year ID, Directorate ID, and User ID parameters." });
+            }
+
+            var reportList = new List<ApprovedFacilityIndentReportDto>();
+            string connString = _config.GetConnectionString("DefaultConnection");
+            string sql = @"
+            SELECT
+                a.indentno AS description,
+                a.indentid,
+                a.location_id,
+                a.directorate_id,
+                a.financial_year_id,
+                CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
+                SUM(b.dirappqty) AS FINAL_QTY,
+                COUNT(DISTINCT b.itemid) AS nosindentQTY,
+                (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
+                (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
+                u.user_name,
+                a.USER_ID,
+                (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
+                a.DispatchNo,
+                a.DispatchDT,
+                a.cgmscapp
+            FROM mas_indentfacility a
+            LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
+            -- LEFT OUTER JOIN indent_consolidation ic ON ic.indentfacid = a.indentid
+            INNER JOIN maslocations l ON l.location_id = a.location_id
+            INNER JOIN users u ON u.location_id = l.location_id
+            WHERE 1 = 1
+              AND a.Isapproved = 'Y' -- AND a.cgmscapp IS NULL
+              AND a.status = 'C'
+              AND a.directorate_id = @DirectorateId
+              AND a.USER_ID = @USER_ID
+              AND a.financial_year_id = @YearId
+            GROUP BY
+                a.indentid,
+                a.USER_ID,
+                u.user_name,
+                a.DIRECTORATE_ID,
+                a.FINANCIAL_YEAR_ID,
+                a.STATUS,
+                a.indentdate,
+                a.indentno,
+                a.path,
+                a.location_id,
+                a.Isapproved,
+                a.DispatchNo,
+                a.DispatchDT,
+                a.cgmscapp
+            ORDER BY a.indentdate DESC";
+
+            try
+            {
+                using (SqlConnection conn = new SqlConnection(connString))
+                {
+                    using (SqlCommand cmd = new SqlCommand(sql, conn))
+                    {
+                        cmd.Parameters.Add("@YearId", SqlDbType.Int).Value = yearId;
+                        cmd.Parameters.Add("@DirectorateId", SqlDbType.Int).Value = directorateId;
+                        cmd.Parameters.Add("@USER_ID", SqlDbType.Int).Value = userId;
+
+                        await conn.OpenAsync();
+
+                        using (SqlDataReader dr = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await dr.ReadAsync())
+                            {
+                                reportList.Add(new ApprovedFacilityIndentReportDto
+                                {
+                                    Description = dr["description"] != DBNull.Value ? dr["description"].ToString()! : string.Empty,
+                                    IndentId = dr["indentid"] != DBNull.Value ? Convert.ToInt32(dr["indentid"]) : 0,
+                                    LocationId = dr["location_id"] != DBNull.Value ? Convert.ToInt32(dr["location_id"]) : 0,
+                                    DirectorateId = dr["directorate_id"] != DBNull.Value ? Convert.ToInt32(dr["directorate_id"]) : 0,
+                                    FinancialYearId = dr["financial_year_id"] != DBNull.Value ? Convert.ToInt32(dr["financial_year_id"]) : 0,
+                                    ConsolidatedDate = dr["CONSOLIDATED_DATE"] != DBNull.Value ? dr["CONSOLIDATED_DATE"].ToString()! : string.Empty,
+                                    FinalQty = dr["FINAL_QTY"] != DBNull.Value ? Convert.ToDecimal(dr["FINAL_QTY"]) : 0m,
+                                    NosIndentQty = dr["nosindentQTY"] != DBNull.Value ? Convert.ToInt32(dr["nosindentQTY"]) : 0,
+                                    EStatus = dr["EStatus"] != DBNull.Value ? dr["EStatus"].ToString()! : string.Empty,
+                                    UploadStatus = dr["uploadStatus"] != DBNull.Value ? dr["uploadStatus"].ToString()! : string.Empty,
+                                    UserName = dr["user_name"] != DBNull.Value ? dr["user_name"].ToString()! : string.Empty,
+                                    UserId = dr["USER_ID"] != DBNull.Value ? Convert.ToInt32(dr["USER_ID"]) : 0,
+                                    DirApproved = dr["Dirapproved"] != DBNull.Value ? dr["Dirapproved"].ToString()! : string.Empty,
+                                    DispatchNo = dr["DispatchNo"] != DBNull.Value ? dr["DispatchNo"].ToString()! : string.Empty,
+                                    DispatchDT = dr["DispatchDT"] != DBNull.Value ? Convert.ToDateTime(dr["DispatchDT"]) : null,
+                                    CgmscApp = dr["cgmscapp"] != DBNull.Value ? dr["cgmscapp"].ToString() : null
+                                });
+                            }
+                        }
+                    }
+                }
+
+                return Ok(reportList);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error pulling indent consolidation reporting streams.", error = ex.Message });
+            }
+        }
+
+
+
         // Dynamic Route Parameter Route Context: GET api/Indent/GetConsolidationReport?yearId=19&directorateId=12
         [HttpGet("GetConsolidationReport")]
-        public async Task<IActionResult> GetConsolidationReport([FromQuery] int yearId, [FromQuery] int directorateId)
+        public async Task<IActionResult> GetConsolidationReport([FromQuery] int yearId, [FromQuery] int directorateId,int USER_ID)
         {
             // Fail-safe basic validation check boundary filters
             if (yearId <= 0 || directorateId <= 0)
@@ -1303,6 +1417,7 @@ namespace EMISAPIS.Controllers
             string connString = _config.GetConnectionString("DefaultConnection");
 
             // Exact secure parameterized query execution layout
+
             string sql = @"
             SELECT COUNT(B.item_id) AS Equipmentcount, 
                    A.INDENT_CONSOLIDATION_ID, 
@@ -1334,6 +1449,7 @@ namespace EMISAPIS.Controllers
                     {
                         // Adding strong typed parameter bindings to avoid SQL Injection completely
                         cmd.Parameters.AddWithValue("@YearId", yearId);
+
                         cmd.Parameters.AddWithValue("@DirectorateId", directorateId);
 
                         await conn.OpenAsync();

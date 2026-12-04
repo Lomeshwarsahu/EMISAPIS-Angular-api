@@ -735,6 +735,18 @@ ORDER BY a.indentdate DESC";
             var list = new List<SavedConsigneeIndentItemDto>();
 
             string query = @"
+        WITH TargetIndent AS (
+            SELECT
+                mi.indentid,
+                mii.itemid,
+                mii.location_id,
+                mii.facility_ind_qty,
+                mii.approxrate,
+                mii.remarks
+            FROM mas_indentfacility mi
+            INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+            WHERE mii.indentid = @IndentId
+        )
         SELECT
             l.location_id,
             l.location_name,
@@ -753,8 +765,7 @@ ORDER BY a.indentdate DESC";
             CASE WHEN rc.rcEndDT IS NOT NULL THEN '' ELSE t.finalstatus END AS finalstatus,
             rc.Supplier,
             rc.PriceIncGST
-        FROM mas_indentfacility mi
-        INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+        FROM TargetIndent mii
         INNER JOIN masitems m ON m.item_id = mii.itemid
         INNER JOIN maslocations l ON l.location_id = mii.location_id
         LEFT OUTER JOIN (
@@ -784,19 +795,21 @@ ORDER BY a.indentdate DESC";
             INNER JOIN tenders t ON t.tender_id = ac.tender_id
             WHERE GETDATE() BETWEEN ac.contract_date AND ac.contract_end_date
               AND (m.categoryid = 1 OR m.categoryid IS NULL)
+              AND m.item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
         ) aa ON aa.item_id = mii.itemid
         LEFT OUTER JOIN (
             SELECT
                 r.item_id,
-                Supplier,
-                rcStartDT,
-                rcEndDT,
-                make,
-                model,
-                basic_rate,
-                percentage,
-                PriceIncGST
+                r.Supplier,
+                r.rcStartDT,
+                r.rcEndDT,
+                r.make,
+                r.model,
+                r.basic_rate,
+                r.percentage,
+                r.PriceIncGST
             FROM v_rcvalid r
+            WHERE r.item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
         ) rc ON rc.item_id = m.item_id
         LEFT OUTER JOIN (
             SELECT
@@ -807,13 +820,13 @@ ORDER BY a.indentdate DESC";
             FROM (
                 SELECT item_id, MAX(tender_date) AS tenderDT
                 FROM v_Tenderstatus
+                WHERE item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
                 GROUP BY item_id
             ) t
             INNER JOIN v_Tenderstatus ti
                 ON ti.item_id = t.item_id
                AND ti.tender_date = t.tenderDT
-        ) t ON t.item_id = m.item_id
-        WHERE mii.indentid = @IndentId";
+        ) t ON t.item_id = m.item_id";
 
             try
             {
@@ -821,6 +834,7 @@ ORDER BY a.indentdate DESC";
                 {
                     using (SqlCommand cmd = new SqlCommand(query, conn))
                     {
+                        cmd.CommandTimeout = 120;
                         cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = indentId;
 
                         await conn.OpenAsync();
@@ -861,7 +875,6 @@ ORDER BY a.indentdate DESC";
                 return StatusCode(500, ex.Message);
             }
         }
-
     }
 
 
