@@ -263,4 +263,48 @@ namespace EMISAPIS.DTOS
         public string? FilePath { get; set; }
     }
 
+    public class EquipmentDropdownItemDto
+    {
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = string.Empty;
+    }
+
+    public class UpdateDirApproveQtyRequestDto
+    {
+        public int IndentId { get; set; }
+        public int IndentItemId { get; set; }
+        public decimal DirApproveQty { get; set; }
+    }
+
+   
+    public class FreezeAndSendToCgmscRequestDto
+    {
+        public int IndentId { get; set; }
+        public string Otp { get; set; } = string.Empty;
+        public string DispatchNo { get; set; } = string.Empty;
+        public string DispatchDate { get; set; } = string.Empty;
+        public int ApprovedBy { get; set; }
+        public IFormFile? LetterFile { get; set; }
+    }
+    public class SavedConsigneeIndentItemDto
+    {
+        public int LocationId { get; set; }
+        public string LocationName { get; set; } = string.Empty;
+        public decimal CurrentStock { get; set; }
+        public decimal Pipeline { get; set; }
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = string.Empty;
+        public decimal IndentQuantity { get; set; }
+        public decimal EstimatedCost { get; set; }
+        public long Value { get; set; }
+        public string EqpCode { get; set; } = string.Empty;
+        public string Remarks { get; set; } = string.Empty;
+        public string RCStatus { get; set; } = string.Empty;
+        public string TenderDT { get; set; } = string.Empty;
+        public string TenderNo { get; set; } = string.Empty;
+        public string FinalStatus { get; set; } = string.Empty;
+        public string Supplier { get; set; } = string.Empty;
+        public decimal PriceIncGST { get; set; }
+    }
+
 }
