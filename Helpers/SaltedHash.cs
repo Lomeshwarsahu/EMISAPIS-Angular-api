@@ -40,9 +40,7 @@ namespace EMISAPIS.Helpers
                 storedValue.IndexOf(mMid) + mMid.Length,
                 storedValue.LastIndexOf(mEnd) -
                 (storedValue.IndexOf(mMid) + mMid.Length));
-            Console.WriteLine("Stored: " + hash);
             string computedHash = ComputeHash(password, salt);
-            Console.WriteLine("Computed: " + computedHash);
             return computedHash == hash;
         }
         private static string ComputeHash(string password, string salt)
