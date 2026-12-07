@@ -275,17 +275,25 @@ namespace EMISAPIS.DTOS
         public int IndentItemId { get; set; }
         public decimal DirApproveQty { get; set; }
     }
-
-   
     public class FreezeAndSendToCgmscRequestDto
     {
         public int IndentId { get; set; }
-        public string Otp { get; set; } = string.Empty;
+        public string? Otp { get; set; }
         public string DispatchNo { get; set; } = string.Empty;
         public string DispatchDate { get; set; } = string.Empty;
         public int ApprovedBy { get; set; }
         public IFormFile? LetterFile { get; set; }
     }
+
+    //public class FreezeAndSendToCgmscRequestDto
+    //{
+    //    public int IndentId { get; set; }
+    //    public string Otp { get; set; } = string.Empty;
+    //    public string DispatchNo { get; set; } = string.Empty;
+    //    public string DispatchDate { get; set; } = string.Empty;
+    //    public int ApprovedBy { get; set; }
+    //    public IFormFile? LetterFile { get; set; }
+    //}
     public class SavedConsigneeIndentItemDto
     {
         public int LocationId { get; set; }

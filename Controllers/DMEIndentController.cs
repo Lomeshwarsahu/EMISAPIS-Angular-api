@@ -606,18 +606,12 @@ ORDER BY a.indentdate DESC";
         }
 
 
-
-
-
         [HttpPost("FreezeAndSendToCGMSC")]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> FreezeAndSendToCGMSC([FromForm] FreezeAndSendToCgmscRequestDto request)
         {
             if (request == null || request.IndentId <= 0)
                 return BadRequest(new { message = "Invalid Indent ID." });
-
-            if (string.IsNullOrEmpty(request.Otp))
-                return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
 
             string filePath = string.Empty;
             bool everyThingOkForUpload = false;
@@ -669,7 +663,7 @@ ORDER BY a.indentdate DESC";
                     string strUpdate = @"update mas_item_indent set dirappqty=facility_ind_qty,IsDEPApproved='Y',status = 'C'  where dirappqty is null and indentid=" + id;
 
                     string strinsert = @"insert into MAS_DEPApproval(indentid,dispatchno,dispatchdate,entrydate,filepath,filename,ApprovedBY) 
-                      values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
+              values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
 
                     string strAproUp = "update mas_indentfacility set Isapproved='Y',approvedDT= GETDATE()  where indentid= " + id;
 
@@ -726,6 +720,123 @@ ORDER BY a.indentdate DESC";
         }
 
 
+        //[HttpPost("FreezeAndSendToCGMSC")]
+        //[Consumes("multipart/form-data")]
+        //public async Task<IActionResult> FreezeAndSendToCGMSC([FromForm] FreezeAndSendToCgmscRequestDto request)
+        //{
+        //    if (request == null || request.IndentId <= 0)
+        //        return BadRequest(new { message = "Invalid Indent ID." });
+
+        //    if (string.IsNullOrEmpty(request.Otp))
+        //        return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
+
+        //    string filePath = string.Empty;
+        //    bool everyThingOkForUpload = false;
+
+        //    if (request.LetterFile != null && request.LetterFile.Length > 0)
+        //    {
+        //        string fileExtension = Path.GetExtension(request.LetterFile.FileName);
+        //        if (fileExtension.ToLower() == ".pdf")
+        //        {
+        //            if (request.LetterFile.Length <= 2000000)
+        //            {
+        //                everyThingOkForUpload = true;
+        //            }
+        //            else
+        //            {
+        //                return BadRequest(new { message = "You can't upload file more then 2 mb." });
+        //            }
+        //        }
+        //        else
+        //        {
+        //            return BadRequest(new { message = "Please upload pdf file only" });
+        //        }
+        //    }
+        //    else
+        //    {
+        //        return BadRequest(new { message = "Please Select Document to Upload." });
+        //    }
+
+        //    if (everyThingOkForUpload == true)
+        //    {
+        //        string id = request.IndentId.ToString();
+
+        //        string indentcode = "ID" + DateTime.Now.Day.ToString() + DateTime.Now.Month.ToString() + DateTime.Now.ToString("yy") + "/" + id.ToString();
+        //        string replacedIndentCode = indentcode.Replace("/", "_");
+        //        string fileName = replacedIndentCode + "_indentDoc" + ".pdf";
+        //        filePath = "~/Uploads/" + fileName;
+
+        //        string uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
+        //        Directory.CreateDirectory(uploadsFolder);
+        //        string physicalPath = Path.Combine(uploadsFolder, fileName);
+
+        //        using (var stream = new FileStream(physicalPath, FileMode.Create))
+        //        {
+        //            await request.LetterFile.CopyToAsync(stream);
+        //        }
+
+        //        if (SaveIndentItemsInCons(id))
+        //        {
+        //            string strUpdate = @"update mas_item_indent set dirappqty=facility_ind_qty,IsDEPApproved='Y',status = 'C'  where dirappqty is null and indentid=" + id;
+
+        //            string strinsert = @"insert into MAS_DEPApproval(indentid,dispatchno,dispatchdate,entrydate,filepath,filename,ApprovedBY) 
+        //              values(" + id + ",'" + request.DispatchNo.Trim() + "','" + request.DispatchDate + "', GETDATE(), '" + filePath + "', '" + fileName + "', " + request.ApprovedBy + ")  ";
+
+        //            string strAproUp = "update mas_indentfacility set Isapproved='Y',approvedDT= GETDATE()  where indentid= " + id;
+
+        //            string strgetdir = " select directorate_id from mas_indentfacility where indentid = " + id;
+
+        //            int directorate_id = 0;
+
+        //            using (SqlConnection conn = new SqlConnection(_connectionString))
+        //            {
+        //                await conn.OpenAsync();
+
+        //                using (SqlCommand cmd1 = new SqlCommand(strUpdate, conn))
+        //                    await cmd1.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd2 = new SqlCommand(strinsert, conn))
+        //                    await cmd2.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd3 = new SqlCommand(strAproUp, conn))
+        //                    await cmd3.ExecuteNonQueryAsync();
+
+        //                using (SqlCommand cmd4 = new SqlCommand(strgetdir, conn))
+        //                {
+        //                    object? dirObj = await cmd4.ExecuteScalarAsync();
+        //                    if (dirObj != null && dirObj != DBNull.Value)
+        //                    {
+        //                        directorate_id = Convert.ToInt32(dirObj);
+        //                    }
+        //                }
+        //            }
+
+        //            return Ok(new
+        //            {
+        //                message = "Uploaded Successfully.",
+        //                directorateId = directorate_id,
+        //                filePath = filePath,
+        //                fileName = fileName
+        //            });
+        //        }
+        //        else
+        //        {
+        //            return StatusCode(500, new { message = "Failed to Upload ,Please Retry" });
+        //        }
+        //    }
+        //    else
+        //    {
+        //        return BadRequest(new { message = "Somthing Wrong in Uploading" });
+        //    }
+        //}
+
+        //private bool SaveIndentItemsInCons(string id)
+        //{
+        //    // Apne existing saveIndentItemsinCons(id) ka logic yahan rakhein
+        //    return true;
+        //}
+
+
         [HttpGet("GetSavedConsigneeIndentItems/{indentId:int}")]
         public async Task<IActionResult> GetSavedConsigneeIndentItems([FromRoute] int indentId)
         {
@@ -735,6 +846,18 @@ ORDER BY a.indentdate DESC";
             var list = new List<SavedConsigneeIndentItemDto>();
 
             string query = @"
+        WITH TargetIndent AS (
+            SELECT
+                mi.indentid,
+                mii.itemid,
+                mii.location_id,
+                mii.facility_ind_qty,
+                mii.approxrate,
+                mii.remarks
+            FROM mas_indentfacility mi
+            INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+            WHERE mii.indentid = @IndentId
+        )
         SELECT
             l.location_id,
             l.location_name,
@@ -753,8 +876,7 @@ ORDER BY a.indentdate DESC";
             CASE WHEN rc.rcEndDT IS NOT NULL THEN '' ELSE t.finalstatus END AS finalstatus,
             rc.Supplier,
             rc.PriceIncGST
-        FROM mas_indentfacility mi
-        INNER JOIN mas_item_indent mii ON mii.indentid = mi.indentid
+        FROM TargetIndent mii
         INNER JOIN masitems m ON m.item_id = mii.itemid
         INNER JOIN maslocations l ON l.location_id = mii.location_id
         LEFT OUTER JOIN (
@@ -784,19 +906,21 @@ ORDER BY a.indentdate DESC";
             INNER JOIN tenders t ON t.tender_id = ac.tender_id
             WHERE GETDATE() BETWEEN ac.contract_date AND ac.contract_end_date
               AND (m.categoryid = 1 OR m.categoryid IS NULL)
+              AND m.item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
         ) aa ON aa.item_id = mii.itemid
         LEFT OUTER JOIN (
             SELECT
                 r.item_id,
-                Supplier,
-                rcStartDT,
-                rcEndDT,
-                make,
-                model,
-                basic_rate,
-                percentage,
-                PriceIncGST
+                r.Supplier,
+                r.rcStartDT,
+                r.rcEndDT,
+                r.make,
+                r.model,
+                r.basic_rate,
+                r.percentage,
+                r.PriceIncGST
             FROM v_rcvalid r
+            WHERE r.item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
         ) rc ON rc.item_id = m.item_id
         LEFT OUTER JOIN (
             SELECT
@@ -807,13 +931,13 @@ ORDER BY a.indentdate DESC";
             FROM (
                 SELECT item_id, MAX(tender_date) AS tenderDT
                 FROM v_Tenderstatus
+                WHERE item_id IN (SELECT DISTINCT itemid FROM TargetIndent)
                 GROUP BY item_id
             ) t
             INNER JOIN v_Tenderstatus ti
                 ON ti.item_id = t.item_id
                AND ti.tender_date = t.tenderDT
-        ) t ON t.item_id = m.item_id
-        WHERE mii.indentid = @IndentId";
+        ) t ON t.item_id = m.item_id";
 
             try
             {
@@ -821,6 +945,7 @@ ORDER BY a.indentdate DESC";
                 {
                     using (SqlCommand cmd = new SqlCommand(query, conn))
                     {
+                        cmd.CommandTimeout = 120;
                         cmd.Parameters.Add("@IndentId", SqlDbType.Int).Value = indentId;
 
                         await conn.OpenAsync();
@@ -861,7 +986,6 @@ ORDER BY a.indentdate DESC";
                 return StatusCode(500, ex.Message);
             }
         }
-
     }
 
 
