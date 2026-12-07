@@ -74,7 +74,7 @@ namespace EMISAPIS.Controllers
 
             var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId, messageTemplate: msg);
             if (!sent && _otpSms.Options.Enabled)
-                return StatusCode(502, new { message = "OTP saved but SMS gateway failed. Please retry.", detail });
+                return StatusCode(502, OtpSmsService.FailureBody(detail));
 
             try
             {
@@ -737,9 +737,8 @@ order by l.location_id";
                     });
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine($"[PerformanceController] GetChequePrepGrid handled exception: {ex.Message}");
             }
             return Ok(list);
         }
@@ -759,9 +758,8 @@ order by l.location_id";
                 cmd.Parameters.AddWithValue("@pid", dto.PaymentId);
                 cmd.ExecuteNonQuery();
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine($"[PerformanceController] UpdateChequeInfo handled exception: {ex.Message}");
             }
             return Ok(new { message = "Cheque info updated successfully" });
         }

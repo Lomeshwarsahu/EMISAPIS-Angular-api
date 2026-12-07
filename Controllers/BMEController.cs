@@ -3844,20 +3844,10 @@ where 1=1 and t.tender_id = @Tid";
                 return BadRequest(new { message = "Invalid file name" });
             }
 
-            string[] folders =
-            {
-                Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "Tender", "UploadConv"),
-                Path.Combine(LegacyFileRoot.Resolve(_config, _env), "Tender", "UploadConv"),
-            };
-            foreach (string folder in folders)
-            {
-                string fullPath = Path.Combine(folder, fileName);
-                if (System.IO.File.Exists(fullPath))
-                {
-                    return PhysicalFile(fullPath, "application/pdf", fileName);
-                }
-            }
-            return NotFound(new { message = "File not found" });
+            string? fullPath = LegacyFileRoot.FindTenderUploadConvFile(_config, _env, fileName);
+            return fullPath != null
+                ? PhysicalFile(fullPath, "application/pdf", fileName)
+                : NotFound(new { message = "File not found" });
         }
 
         // Legacy AddLeavy.aspx fillForUpdate()
@@ -4390,7 +4380,7 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
 
                             // 3. File Saving Logic
                             string fileName = $"Conv{request.TenderId}_{newConvId}.pdf";
-                            string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot/Tender/UploadConv");
+                            string folderPath = LegacyFileRoot.TenderUploadConv(_config, _env); // legacy "~/Tender/UploadConv/"
 
                             if (!Directory.Exists(folderPath))
                                 Directory.CreateDirectory(folderPath);
@@ -4489,7 +4479,7 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
 
                             // 4. File Saving Logic
                             string fileName = $"ConReply{request.Convid}_{conRid}.pdf";
-                            string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot/Tender/UploadConv");
+                            string folderPath = LegacyFileRoot.TenderUploadConv(_config, _env); // legacy "~/Tender/UploadConv/"
 
                             if (!Directory.Exists(folderPath)) Directory.CreateDirectory(folderPath);
 

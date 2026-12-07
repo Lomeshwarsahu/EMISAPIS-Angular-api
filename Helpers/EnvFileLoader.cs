@@ -153,7 +153,6 @@ namespace EMISAPIS.Helpers
 
             if (path == null)
             {
-                Console.WriteLine(".env file not found.");
                 return;
             }
 
@@ -193,7 +192,6 @@ namespace EMISAPIS.Helpers
                 }
             }
 
-            Console.WriteLine(".env file loaded.");
         }
     }
 }

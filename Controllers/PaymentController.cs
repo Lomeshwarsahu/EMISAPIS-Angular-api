@@ -549,7 +549,6 @@ group by r.po_id
 where 1=1  " + ftunft + @"
 order by ROW_NUMBER() OVER(ORDER BY Rowno )";
             }
-            Console.WriteLine(query);
             SqlCommand cmd = new SqlCommand(query, con);
             cmd.CommandTimeout = 300; // 5 minute
             await con.OpenAsync();
@@ -1207,7 +1206,6 @@ ReceiptCopy ,ext ,ext_reccopy,d.decrepencyid from descrepency d inner join maslo
         //            query = query.Replace("-- whereclause", whereClause);
         //            query = query.Replace("-- whFileMyDesk", myDeskClause);
         //            query = query.Replace("-- ftunft", fitClause);
-        //            Console.WriteLine(query);
 
         //            SqlCommand cmd = new SqlCommand(query, con);
         //            await con.OpenAsync();

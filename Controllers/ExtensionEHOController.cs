@@ -1,4 +1,5 @@
 ﻿using EMISAPIS.DTOS;
+using EMISAPIS.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -10,10 +11,12 @@ namespace EMISAPIS.Controllers
     public class ExtensionEHOController : ControllerBase
     {
         private readonly IConfiguration _config;
+        private readonly IWebHostEnvironment _env;
 
-        public ExtensionEHOController(IConfiguration config)
+        public ExtensionEHOController(IConfiguration config, IWebHostEnvironment env)
         {
             _config = config;
+            _env = env;
         }
 
         [HttpGet("Supplierlist")]
@@ -463,7 +466,7 @@ order by posu.PO_date desc";
                         int extensionId = (int)await cmd.ExecuteScalarAsync(); // ✅ ID मिल गया
 
                         // ✅ 2. Folder path
-                        string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "PO_Ext_Docs");
+                        string folderPath = LegacyFileRoot.PoExtensionDocs(_config, _env); // same folder SupplierAuth reads
 
                         // ✅ Auto create folder
                         if (!Directory.Exists(folderPath))

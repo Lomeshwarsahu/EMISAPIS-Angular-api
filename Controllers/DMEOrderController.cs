@@ -679,7 +679,7 @@ ORDER BY a.indentdate DESC";
                 if (!await TableHasColumnsAsync(conn, "mas_indentfacility", "MHID", "SHID"))
                     return StatusCode(500, new { message = "Database update pending: mas_indentfacility needs MHID and SHID columns (see DME database-documentation)." });
 
-                // Fund head must be an active Finance head; a sub head is required when that head has active sub heads.
+                // Fund head must be an active Finance head; sub head is optional (SHID 0 = none), but if given it must be an active sub head of that head.
                 const string headSql = @"
 SELECT
     (SELECT COUNT(*) FROM dbo.Mas_MainHead WHERE MHID = @MHID AND ISNULL(IsActive, 'Active') = 'Active') AS MainOk,
@@ -693,8 +693,8 @@ SELECT
                     await hr.ReadAsync();
                     if (Convert.ToInt32(hr["MainOk"]) == 0)
                         return BadRequest(new { message = "Select a valid Fund Head." });
-                    if (Convert.ToInt32(hr["SubCount"]) > 0 && Convert.ToInt32(hr["SubOk"]) == 0)
-                        return BadRequest(new { message = "Select a Sub Head for the selected Fund Head." });
+                    if (req.SHID > 0 && Convert.ToInt32(hr["SubCount"]) > 0 && Convert.ToInt32(hr["SubOk"]) == 0)
+                        return BadRequest(new { message = "Selected Sub Head is not valid for the selected Fund Head." });
                     if (Convert.ToInt32(hr["SubCount"]) == 0 && req.SHID > 0)
                         return BadRequest(new { message = "Selected Fund Head has no Sub Heads." });
                 }
@@ -907,8 +907,17 @@ ORDER BY m.item_name, l.location_name";
                         ? "AND ISNULL(m2.CME_EEL, 'N') = 'Y'"
                         : "";
 
+                // Same category as "CME EEL - Specifications Upload" (shared resolver: maseqpcat A/B/C via
+                // masitems.eqpcatid, else mascategory). LEFT JOIN so items without a category still list.
+                var cat = await ReportSpecificationSchemaResolver.ResolveAsync(conn);
+                var categorySelect = cat.HasCategoryTable ? $"ISNULL(cat.{cat.CategoryNameColumn}, '')" : "''";
+                var categoryJoin = cat.HasCategoryTable
+                    ? $"LEFT JOIN dbo.{cat.CategoryTable} cat ON cat.{cat.CategoryIdColumn} = m.{cat.ItemCategoryFkColumn}"
+                    : string.Empty;
+
                 var sql = $@"
 SELECT m.item_id, m.item_code_as_per_tender AS item_code, m.item_name AS item_name,
+       {categorySelect} AS category_name,
        RTRIM(LTRIM(m.item_name)) + '(' + RTRIM(LTRIM(ISNULL(m.item_code_as_per_tender, ''))) + ')' AS item_nameE,
        ISNULL((
            SELECT TOP 1 c.single_unit_price
@@ -921,6 +930,7 @@ SELECT m.item_id, m.item_code_as_per_tender AS item_code, m.item_name AS item_na
            ORDER BY ac.contract_end_date DESC
        ), 0) AS approxrate
 FROM dbo.masitems m
+{categoryJoin}
 WHERE {eelFilter}
   AND (@ItemId = 0 OR m.item_id = @ItemId)
 ORDER BY m.item_name";
@@ -937,6 +947,7 @@ ORDER BY m.item_name";
                         ItemName = reader["item_name"]?.ToString() ?? string.Empty,
                         ItemNameDisplay = reader["item_nameE"]?.ToString() ?? string.Empty,
                         ApproxRate = reader["approxrate"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["approxrate"]),
+                        CategoryName = reader["category_name"]?.ToString()?.Trim() ?? string.Empty,
                     });
                 }
 
@@ -1317,11 +1328,7 @@ FROM dbo.users WHERE user_id = @UserId";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
-                    return StatusCode(502, new
-                    {
-                        message = "OTP saved but SMS gateway failed. Please retry or check OtpSms settings.",
-                        detail,
-                    });
+                    return StatusCode(502, OtpSmsService.FailureBody(detail));
                 }
 
                 var mobileMask = mobile.Length >= 4 ? "xxxxxx" + mobile[^4..] : mobile;
@@ -1355,7 +1362,9 @@ FROM dbo.users WHERE user_id = @UserId";
             var letter = Request.Form.Files.GetFile("letter") ?? Request.Form.Files.GetFile("Letter");
             var spec = Request.Form.Files.GetFile("spec") ?? Request.Form.Files.GetFile("Spec");
 
-            if (string.IsNullOrWhiteSpace(otp))
+            // TEMPORARY OTP bypass (OtpSms__SkipAfterLoginOtp) — see documentation/dme-ems-migration/otp-bypass.md.
+            var skipOtp = _otpSms.Options.SkipAfterLoginOtp;
+            if (!skipOtp && string.IsNullOrWhiteSpace(otp))
                 return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
             if (string.IsNullOrWhiteSpace(dispatchNo))
                 return BadRequest(new { message = "Please enter Dispatch No." });
@@ -1411,10 +1420,13 @@ FROM dbo.users WHERE user_id = @UserId";
                     storedOtp = (await otpCmd.ExecuteScalarAsync())?.ToString()?.Trim() ?? string.Empty;
                 }
 
-                if (string.IsNullOrWhiteSpace(storedOtp))
-                    return BadRequest(new { message = "Please click to send OTP first" });
-                if (!string.Equals(storedOtp, otp, StringComparison.Ordinal))
-                    return BadRequest(new { message = "The OTP Entered is incorrect." });
+                if (!skipOtp)
+                {
+                    if (string.IsNullOrWhiteSpace(storedOtp))
+                        return BadRequest(new { message = "Please click to send OTP first" });
+                    if (!string.Equals(storedOtp, otp, StringComparison.Ordinal))
+                        return BadRequest(new { message = "The OTP Entered is incorrect." });
+                }
 
                 Directory.CreateDirectory(_indentUploadsRoot);
                 var stamp = $"ID{DateTime.Now.Day}{DateTime.Now.Month}{DateTime.Now:yy}_{indentId}";
@@ -1554,11 +1566,7 @@ FROM dbo.users WHERE user_id = @UserId";
                 var (sent, detail) = await _otpSms.TrySendOtpAsync(mobile, otp, templateId);
                 if (!sent && _otpSms.Options.Enabled)
                 {
-                    return StatusCode(502, new
-                    {
-                        message = "OTP saved but SMS gateway failed. Please retry or check OtpSms settings.",
-                        detail,
-                    });
+                    return StatusCode(502, OtpSmsService.FailureBody(detail));
                 }
 
                 return Ok(new { message = "OTP is sent to Your Mobile Number." });
@@ -1847,7 +1855,11 @@ ORDER BY m.item_name, l.location_name";
             }
         }
 
-        private string? ResolveIndentPhysicalPath(string dbPath, string fileName)
+        private string? ResolveIndentPhysicalPath(string dbPath, string fileName) =>
+            IndentPathCandidates(dbPath, fileName).FirstOrDefault(System.IO.File.Exists);
+
+        /// <summary>Every place an indent/attachment file is looked for, in order.</summary>
+        private List<string> IndentPathCandidates(string dbPath, string fileName)
         {
             var candidates = new List<string>();
 
@@ -1869,8 +1881,8 @@ ORDER BY m.item_name, l.location_name";
                 else if (cleaned.StartsWith("~", StringComparison.Ordinal))
                     cleaned = cleaned[1..].TrimStart('/');
 
-                if (Path.IsPathRooted(dbPath.Trim()) && System.IO.File.Exists(dbPath.Trim()))
-                    return Path.GetFullPath(dbPath.Trim());
+                if (Path.IsPathRooted(dbPath.Trim()))
+                    addCandidate(dbPath.Trim());
 
                 addCandidate(Path.Combine(_emsRoleRoot, cleaned.Replace('/', Path.DirectorySeparatorChar)));
                 addCandidate(Path.Combine(_indentUploadsRoot, Path.GetFileName(cleaned)));
@@ -1884,7 +1896,7 @@ ORDER BY m.item_name, l.location_name";
                 addCandidate(Path.Combine(_emsRoleRoot, "Uploads", name));
             }
 
-            return candidates.FirstOrDefault(System.IO.File.Exists);
+            return candidates;
         }
 
         /// <summary>

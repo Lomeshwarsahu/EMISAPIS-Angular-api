@@ -217,11 +217,7 @@ namespace EMISAPIS.Controllers
                         mobile, otpText, templateId, messageTemplate: _otpSms.Options.LoginMessageTemplate);
                     if (!sent && _otpSms.Options.Enabled)
                     {
-                        return StatusCode(502, new
-                        {
-                            message = "OTP saved but SMS gateway failed. Please retry or check OtpSms settings.",
-                            detail,
-                        });
+                        return StatusCode(502, OtpSmsService.FailureBody(detail));
                     }
                 }
 

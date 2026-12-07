@@ -29,6 +29,21 @@ namespace EMISAPIS.Helpers
 
         public OtpSmsOptions Options => _options;
 
+        /// <summary>Message shown to the end user when the SMS gateway fails.</summary>
+        public const string UserFailureMessage =
+            "OTP could not be sent to your mobile right now. Please try again after some time.";
+
+        /// <summary>
+        /// Error body for a failed OTP SMS: friendly <c>message</c>/<c>userError</c> for the screen,
+        /// technical <c>developerError</c> (gateway / SSL detail) for the browser console and logs.
+        /// </summary>
+        public static object FailureBody(string developerDetail) => new
+        {
+            message = UserFailureMessage,
+            userError = UserFailureMessage,
+            developerError = $"OTP saved but SMS gateway failed: {developerDetail}",
+        };
+
         public string BuildMessage(string otp, string? messageTemplate = null) =>
             (messageTemplate ?? _options.MessageTemplate ?? string.Empty)
                 .Replace("{otp}", otp ?? string.Empty, StringComparison.OrdinalIgnoreCase)
@@ -78,7 +93,9 @@ namespace EMISAPIS.Helpers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "OTP SMS gateway failed for {MobileMask}", MaskMobile(mobile));
-                return (false, ex.Message);
+                // Include the root cause (e.g. SSL "UntrustedRoot" / cipher mismatch) — the outer message alone hides it.
+                var root = ex.GetBaseException();
+                return (false, root == ex ? ex.Message : $"{ex.Message} → {root.Message}");
             }
         }
 

@@ -28,10 +28,13 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- .env is for local runs only; the server keeps its own .env, so never put it in ./publish -->
 		<None Update=".env">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+			<CopyToPublishDirectory>Never</CopyToPublishDirectory>
 		</None>
+		<!-- Files uploaded while testing locally; the server has its own — never publish them -->
+		<Content Update="wwwroot/Uploads/**;wwwroot/Tender/**" CopyToPublishDirectory="Never" />
 	</ItemGroup>
 
 </Project>

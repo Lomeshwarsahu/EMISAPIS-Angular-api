@@ -301,8 +301,11 @@ namespace EMISAPIS.Controllers
         {
             using var conn = new SqlConnection(ConnStr());
             await conn.OpenAsync();
-            using var cmd = new SqlCommand("SELECT upload_folder_name, FILE_NAME FROM masitems_upload WHERE item_id = @itemId", conn);
+            // Legacy may hold several rows per item; prefer the current upload "<itemId>.pdf".
+            using var cmd = new SqlCommand(@"SELECT TOP 1 upload_folder_name, FILE_NAME FROM masitems_upload
+                WHERE item_id = @itemId ORDER BY CASE WHEN FILE_NAME = @preferred THEN 0 ELSE 1 END", conn);
             cmd.Parameters.AddWithValue("@itemId", itemId);
+            cmd.Parameters.AddWithValue("@preferred", $"{itemId}.pdf");
             using var dr = await cmd.ExecuteReaderAsync();
             if (await dr.ReadAsync())
             {
