@@ -478,5 +478,17 @@ public class SavedDataGridDto
         public string FacilityTypeId { get; set; } 
     }
 
+    public class ForwardIndentRequest
+    {
+        [Required]
+        public int IndentId { get; set; }
+
+        [Required]
+        public int UserId { get; set; } // ddldmeinstitue.SelectedValue
+
+        [Required]
+        public int FinancialYearId { get; set; } // ddlYear.SelectedValue
+    }
+
 }
 

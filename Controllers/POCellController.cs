@@ -1403,6 +1403,213 @@ namespace EMISAPIS.Controllers
 
 
 
+
+        [HttpPost("forwardIndent")]
+        public IActionResult ForwardIndent([FromBody] ForwardIndentRequest request)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            try
+            {
+                int indentId = request.IndentId;
+
+                string asletterno = "";
+                string budgetid = "";
+                string directorate_id = "";
+                DateTime inddt = DateTime.Now;
+
+                string connString = _config.GetConnectionString("DefaultConnection")
+                    ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+
+                using var conn = new SqlConnection(connString);
+
+                // =======================
+                // 1️⃣ Get indent details
+                // =======================
+                string strSQL1 = @"SELECT ASLetterNo, indentdate, BUDGETID,directorate_id  FROM mas_indentfacility WHERE indentid = @indentid";
+
+                using (var da = new SqlDataAdapter(strSQL1, conn))
+                {
+                    da.SelectCommand.Parameters.Add("@indentid", SqlDbType.Int).Value = indentId;
+
+                    DataTable dt = new DataTable();
+                    da.Fill(dt);
+
+                    if (dt.Rows.Count > 0)
+                    {
+                        asletterno = dt.Rows[0]["ASLetterNo"].ToString() ?? "";
+                        inddt = Convert.ToDateTime(dt.Rows[0]["indentdate"]);
+                        budgetid = dt.Rows[0]["BUDGETID"].ToString() ?? "";
+                        directorate_id = dt.Rows[0]["directorate_id"].ToString() ?? "";
+                    }
+                    else
+                    {
+                        return NotFound(new { success = false, message = "Indent not found." });
+                    }
+                }
+
+                conn.Open();
+                using SqlTransaction tran = conn.BeginTransaction();
+
+                try
+                {
+                    // =======================
+                    // 2️⃣ Insert consolidation
+                    // =======================
+                    string insertSQL = @"INSERT INTO indent_consolidation
+                    (user_id, directorate_id, financial_year_id, consolidated_date, status, CreatedOn, indentfacid, IndentFundID, description)
+                    VALUES
+                    (@user_id, @directorate_id, @financial_year_id, @consolidated_date, 'C', GETDATE(), @indentfacid, @IndentFundID, @description);
+                    SELECT SCOPE_IDENTITY();";
+
+                    int indentConsolidatedId;
+
+                    using (var cmdInsert = new SqlCommand(insertSQL, conn, tran))
+                    {
+                        cmdInsert.Parameters.Add("@user_id", SqlDbType.Int).Value = request.UserId;
+                        cmdInsert.Parameters.Add("@directorate_id", SqlDbType.Int).Value = Convert.ToInt32(directorate_id);
+                        cmdInsert.Parameters.Add("@financial_year_id", SqlDbType.Int).Value = request.FinancialYearId;
+                        cmdInsert.Parameters.Add("@consolidated_date", SqlDbType.DateTime).Value = inddt;
+                        cmdInsert.Parameters.Add("@indentfacid", SqlDbType.Int).Value = indentId;
+                        cmdInsert.Parameters.Add("@IndentFundID", SqlDbType.VarChar).Value = budgetid;
+                        cmdInsert.Parameters.Add("@description", SqlDbType.VarChar).Value = asletterno;
+
+                        indentConsolidatedId = Convert.ToInt32(cmdInsert.ExecuteScalar());
+                    }
+
+                    // =======================
+                    // 3️⃣ Get item details
+                    // =======================
+                    DataTable dt1 = new DataTable();
+
+                    string strsql2 = @"SELECT itemid, facility_ind_qty, dirappqty,location_id  FROM mas_item_indent WHERE indentid = @indentid";
+
+                    using (var da1 = new SqlDataAdapter(strsql2, conn))
+                    {
+                        da1.SelectCommand.Transaction = tran;
+                        da1.SelectCommand.Parameters.Add("@indentid", SqlDbType.Int).Value = indentId;
+                        da1.Fill(dt1);
+                    }
+
+                    // =======================
+                    // 4️⃣ Insert items
+                    // =======================
+                    foreach (DataRow row in dt1.Rows)
+                    {
+                        int itemId = Convert.ToInt32(row["itemid"]);
+                        int proposedQty = Convert.ToInt32(row["facility_ind_qty"]);
+                        int finalQty = Convert.ToInt32(row["dirappqty"]);
+                        int facilityId = Convert.ToInt32(row["location_id"]);
+
+                        //--------------------------------------
+                        // Insert into indent_cons_items
+                        //--------------------------------------
+                        string sqlConsItem = @"INSERT INTO indent_cons_items(item_id, proposed_qty, final_qty, indent_consolidated_id, status, CreatedOn)
+        VALUES (@item_id, @proposed_qty, @final_qty, @indent_consolidated_id, 'C', GETDATE());
+        
+                        SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+                        int indentConsItemsId;
+
+                        using (var cmd = new SqlCommand(sqlConsItem, conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@item_id", itemId);
+                            cmd.Parameters.AddWithValue("@proposed_qty", proposedQty);
+                            cmd.Parameters.AddWithValue("@final_qty", finalQty);
+                            cmd.Parameters.AddWithValue("@indent_consolidated_id", indentConsolidatedId);
+
+                            indentConsItemsId = Convert.ToInt32(cmd.ExecuteScalar());
+                        }
+
+                        //--------------------------------------
+                        // Insert into indent
+                        //--------------------------------------
+                        string sqlIndent = @" INSERT INTO indent (facility_id, status, user_id, financial_year_id, indent_consolidation_id, indent_cons_items_id, CreatedOn)
+        VALUES (@facility_id, 'C', @user_id, @financial_year_id, @indent_consolidation_id, @indent_cons_items_id, GETDATE());
+        
+         SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+                        int newIndentId;
+
+                        using (var cmd = new SqlCommand(sqlIndent, conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@facility_id", facilityId);
+                            cmd.Parameters.AddWithValue("@user_id", request.UserId);
+                            cmd.Parameters.AddWithValue("@financial_year_id", request.FinancialYearId);
+                            cmd.Parameters.AddWithValue("@indent_consolidation_id", indentConsolidatedId);
+                            cmd.Parameters.AddWithValue("@indent_cons_items_id", indentConsItemsId);
+
+                            newIndentId = Convert.ToInt32(cmd.ExecuteScalar());
+                        }
+
+                        //--------------------------------------
+                        // Insert into indent_items
+                        //--------------------------------------
+                        string sqlIndentItem = @" INSERT INTO indent_items (indent_id,  item_id, indent_quantity, proposed_qty,entrydt)
+        VALUES (@indentid,  @item_id, @quantity,@proposed_qty, GETDATE());";
+
+                        using (var cmd = new SqlCommand(sqlIndentItem, conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@indentid", newIndentId);
+                            //cmd.Parameters.AddWithValue("@indent_cons_items_id", indentConsItemsId);
+                            cmd.Parameters.AddWithValue("@item_id", itemId);
+                            cmd.Parameters.AddWithValue("@quantity", finalQty);
+                            cmd.Parameters.AddWithValue("@proposed_qty", finalQty);
+
+                            cmd.ExecuteNonQuery();
+                        }
+                    }
+
+                    // =======================
+                    // 5️⃣ Update approval flag
+                    // =======================
+                    string strSQLu = "UPDATE mas_indentfacility SET cgmscapp = 'Y' WHERE indentid ='" + indentId + "'";
+                    using (var cmdUpdate = new SqlCommand(strSQLu, conn, tran))
+                    {
+                        cmdUpdate.ExecuteNonQuery();
+                    }
+
+                    tran.Commit();
+
+                    return Ok(new
+                    {
+                        success = true,
+                        message = "Indent saved successfully.",
+                        indentConsolidatedId = indentConsolidatedId
+                    });
+                }
+                catch (Exception ex)
+                {
+                    try
+                    {
+                        tran.Rollback();
+                    }
+                    catch
+                    {
+                        // Ignore rollback errors if connection is already broken
+                    }
+
+                    return StatusCode(500, new
+                    {
+                        success = false,
+                        message = "Error: " + ex.Message
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Error: " + ex.Message
+                });
+            }
+        }
+
+
         // Dynamic Route Parameter Route Context: GET api/Indent/GetConsolidationReport?yearId=19&directorateId=12
         [HttpGet("GetConsolidationReport")]
         public async Task<IActionResult> GetConsolidationReport([FromQuery] int yearId, [FromQuery] int directorateId,int USER_ID)
