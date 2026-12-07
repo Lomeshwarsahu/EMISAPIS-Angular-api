@@ -1362,7 +1362,9 @@ FROM dbo.users WHERE user_id = @UserId";
             var letter = Request.Form.Files.GetFile("letter") ?? Request.Form.Files.GetFile("Letter");
             var spec = Request.Form.Files.GetFile("spec") ?? Request.Form.Files.GetFile("Spec");
 
-            if (string.IsNullOrWhiteSpace(otp))
+            // TEMPORARY OTP bypass (OtpSms__SkipAfterLoginOtp) — see documentation/dme-ems-migration/otp-bypass.md.
+            var skipOtp = _otpSms.Options.SkipAfterLoginOtp;
+            if (!skipOtp && string.IsNullOrWhiteSpace(otp))
                 return BadRequest(new { message = "Please Submit 4 digit OTP sent on your mobile/email " });
             if (string.IsNullOrWhiteSpace(dispatchNo))
                 return BadRequest(new { message = "Please enter Dispatch No." });
@@ -1418,10 +1420,13 @@ FROM dbo.users WHERE user_id = @UserId";
                     storedOtp = (await otpCmd.ExecuteScalarAsync())?.ToString()?.Trim() ?? string.Empty;
                 }
 
-                if (string.IsNullOrWhiteSpace(storedOtp))
-                    return BadRequest(new { message = "Please click to send OTP first" });
-                if (!string.Equals(storedOtp, otp, StringComparison.Ordinal))
-                    return BadRequest(new { message = "The OTP Entered is incorrect." });
+                if (!skipOtp)
+                {
+                    if (string.IsNullOrWhiteSpace(storedOtp))
+                        return BadRequest(new { message = "Please click to send OTP first" });
+                    if (!string.Equals(storedOtp, otp, StringComparison.Ordinal))
+                        return BadRequest(new { message = "The OTP Entered is incorrect." });
+                }
 
                 Directory.CreateDirectory(_indentUploadsRoot);
                 var stamp = $"ID{DateTime.Now.Day}{DateTime.Now.Month}{DateTime.Now:yy}_{indentId}";

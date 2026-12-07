@@ -11,6 +11,14 @@ namespace EMISAPIS.Helpers
         /// <summary>When false, OTP is stored in DB only (no gateway call).</summary>
         public bool Enabled { get; set; }
 
+        /// <summary>
+        /// TEMPORARY (2026-12-07): when true, the after-login OTP (DME indent finalize) is not checked,
+        /// because the server cannot reach the SMS gateway yet. Password change / forgot password and
+        /// supplier login OTP are not affected. Env: OtpSms__SkipAfterLoginOtp. Set false (or remove)
+        /// once SMS works on the server — see documentation/dme-ems-migration/otp-bypass.md.
+        /// </summary>
+        public bool SkipAfterLoginOtp { get; set; }
+
         public string GatewayUrl { get; set; } = "https://msdgweb.mgov.gov.in/esms/sendsmsrequestDLT";
 
         /// <summary>
