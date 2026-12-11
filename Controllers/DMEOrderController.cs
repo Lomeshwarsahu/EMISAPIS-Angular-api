@@ -380,11 +380,21 @@ ORDER BY A.item_name";
             [FromQuery] string? authorityId = null,
             [FromQuery] int financialYearId = 0,
             [FromQuery] string? itemCode = null,
+            [FromQuery] string? receiptStatus = null,
+            [FromQuery] string? search = null,
             [FromQuery] int page = 0,
             [FromQuery] int pageSize = 10)
         {
             if (userId <= 0)
                 return BadRequest(new { message = "userId is required." });
+
+            // receiptStatus: received | pending | notdispatched (anything else = all)
+            var status = (receiptStatus ?? string.Empty).Trim().ToLowerInvariant();
+            if (status != "received" && status != "pending" && status != "notdispatched")
+                status = string.Empty;
+            var searchText = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+            if (searchText != null && searchText.Length > 100)
+                searchText = searchText[..100];
 
             // page=0 = full list (legacy shape); page>0 = one page + total count, batches loaded for that page only
             var paged = page > 0;
@@ -414,6 +424,31 @@ WHERE b.status NOT IN ('Incomplete', 'Waiting For Approval', 'Cancelled')
   AND (@AuthorityId IS NULL OR @AuthorityId = '' OR c1.authority = @AuthorityId)
   AND (@FinancialYearId = 0 OR b.financial_year_id = @FinancialYearId)
   AND (@ItemCode IS NULL OR @ItemCode = '' OR @ItemCode = '0' OR R.item_code_as_per_tender = @ItemCode)
+  -- Receipt status (dispatches/receipts are per PO + consignee, same as the batch list)
+  AND (@ReceiptStatus = ''
+       OR (@ReceiptStatus = 'received' AND EXISTS (
+              SELECT 1 FROM dbo.receipts rr
+              WHERE rr.po_id = a.po_id AND rr.location_id = a.consignee_id AND rr.status = 'C'))
+       OR (@ReceiptStatus = 'pending' AND EXISTS (
+              SELECT 1 FROM dbo.SupplierDispatch sd
+              WHERE sd.po_id = a.po_id AND sd.location_id = a.consignee_id
+                AND NOT EXISTS (SELECT 1 FROM dbo.receipts rr
+                                WHERE rr.issue_id = sd.Issue_id AND rr.po_id = sd.po_id
+                                  AND rr.location_id = sd.location_id AND rr.status = 'C')))
+       OR (@ReceiptStatus = 'notdispatched' AND NOT EXISTS (
+              SELECT 1 FROM dbo.SupplierDispatch sd
+              WHERE sd.po_id = a.po_id AND sd.location_id = a.consignee_id)))
+  -- Text search: PO no, item name/code, supplier, consignee, dispatch no, receipt no
+  AND (@Search IS NULL
+       OR b.PO_NO LIKE @SearchLike
+       OR c.item_name LIKE @SearchLike
+       OR c.item_code_as_per_tender LIKE @SearchLike
+       OR s.name LIKE @SearchLike
+       OR c1.location_name LIKE @SearchLike
+       OR EXISTS (SELECT 1 FROM dbo.SupplierDispatch sd
+                  WHERE sd.po_id = a.po_id AND sd.location_id = a.consignee_id AND sd.dispatch_no LIKE @SearchLike)
+       OR EXISTS (SELECT 1 FROM dbo.receipts rr
+                  WHERE rr.po_id = a.po_id AND rr.location_id = a.consignee_id AND rr.receipt_no LIKE @SearchLike))
 ORDER BY b.po_date DESC, a.po_id DESC, a.po_item_id";
             if (paged)
                 sql += "\nOFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
@@ -429,6 +464,11 @@ ORDER BY b.po_date DESC, a.po_id DESC, a.po_item_id";
                 cmd.Parameters.AddWithValue("@AuthorityId", string.IsNullOrWhiteSpace(authorityId) ? DBNull.Value : authorityId.Trim());
                 cmd.Parameters.AddWithValue("@FinancialYearId", financialYearId);
                 cmd.Parameters.AddWithValue("@ItemCode", string.IsNullOrWhiteSpace(itemCode) ? DBNull.Value : itemCode.Trim());
+                cmd.Parameters.AddWithValue("@ReceiptStatus", status);
+                cmd.Parameters.AddWithValue("@Search", (object?)searchText ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@SearchLike", searchText == null
+                    ? DBNull.Value
+                    : "%" + searchText.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%");
                 if (paged)
                 {
                     cmd.Parameters.AddWithValue("@Offset", (page - 1) * pageSize);

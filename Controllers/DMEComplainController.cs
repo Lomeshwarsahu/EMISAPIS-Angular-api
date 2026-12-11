@@ -201,6 +201,81 @@ WHERE l.user_id = @UserId AND ri.item_detail_id = @ItemDetailId AND pi.item_id =
             }
         }
 
+        /// <summary>
+        /// Equipment at the user's facilities that is still under warranty (warranty end on or after today).
+        /// <c>ExpiringSoon</c> is true when the warranty ends within <paramref name="days"/> days. Feeds DME header notifications.
+        /// </summary>
+        [HttpGet("warranty-alerts")]
+        public async Task<IActionResult> GetWarrantyAlerts([FromQuery] int userId, [FromQuery] int days = 30)
+        {
+            if (userId <= 0)
+                return BadRequest(new { message = "userId is required." });
+            if (days < 1 || days > 365)
+                days = 30;
+
+            const string sql = @"
+SELECT w.item_detail_id, w.item_id, w.item_name, w.location_name, w.make_no, w.model_no,
+       CONVERT(VARCHAR, w.warranty_to, 103) AS warranty_to,
+       DATEDIFF(DAY, CAST(GETDATE() AS DATE), w.warranty_to) AS days_left
+FROM (
+    SELECT e.existing_item_id AS item_detail_id, e.item_id, mi.item_name, m.location_name,
+           e.make_no, e.model AS model_no, TRY_CONVERT(DATE, e.warranty_upto) AS warranty_to
+    FROM dbo.existing_item e
+    INNER JOIN dbo.maslocations m ON m.location_id = e.location_id
+    INNER JOIN dbo.masitems mi ON mi.item_id = e.item_id
+    WHERE e.supplied = 'CGMSC' AND m.user_id = @UserId
+    UNION ALL
+    SELECT ri.item_detail_id, pi.item_id, mi.item_name, l.location_name,
+           ri.make_no, ri.model_no, TRY_CONVERT(DATE, ri.warenty_to) AS warranty_to
+    FROM dbo.receipts r
+    INNER JOIN dbo.receipt_item_details ri ON ri.receipt_id = r.receipt_id
+    INNER JOIN dbo.maslocations l ON l.location_id = r.location_id
+    INNER JOIN dbo.po_items pi ON pi.po_id = r.po_id
+    INNER JOIN dbo.masitems mi ON mi.item_id = pi.item_id
+    WHERE l.user_id = @UserId
+) w
+WHERE w.warranty_to >= CAST(GETDATE() AS DATE)
+ORDER BY w.warranty_to, w.item_name";
+
+            var list = new List<WarrantyAlertDto>();
+            try
+            {
+                await using var conn = new SqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new SqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue("@UserId", userId);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    var daysLeft = Convert.ToInt32(reader["days_left"]);
+                    list.Add(new WarrantyAlertDto
+                    {
+                        ItemDetailId = Convert.ToInt32(reader["item_detail_id"]),
+                        ItemId = Convert.ToInt32(reader["item_id"]),
+                        ItemName = reader["item_name"]?.ToString() ?? string.Empty,
+                        LocationName = reader["location_name"]?.ToString() ?? string.Empty,
+                        MakeNo = reader["make_no"]?.ToString() ?? string.Empty,
+                        ModelNo = reader["model_no"]?.ToString() ?? string.Empty,
+                        WarrantyTo = reader["warranty_to"]?.ToString() ?? string.Empty,
+                        DaysLeft = daysLeft,
+                        ExpiringSoon = daysLeft <= days,
+                    });
+                }
+
+                return Ok(new WarrantyAlertsResponseDto
+                {
+                    Days = days,
+                    UnderWarrantyCount = list.Count,
+                    ExpiringSoonCount = list.Count(x => x.ExpiringSoon),
+                    Items = list,
+                });
+            }
+            catch (SqlException ex)
+            {
+                return StatusCode(500, new { message = "Error loading warranty alerts.", detail = ex.Message });
+            }
+        }
+
         [HttpPost("facility-complain")]
         public async Task<IActionResult> CreateFacilityComplain([FromForm] CreateFacilityComplainRequest req, IFormFile? file)
         {
