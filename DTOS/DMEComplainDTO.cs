@@ -18,6 +18,28 @@ namespace EMISAPIS.DTOS
         public string Label { get; set; } = string.Empty;
     }
 
+    public class WarrantyAlertDto
+    {
+        public int ItemDetailId { get; set; }
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = string.Empty;
+        public string LocationName { get; set; } = string.Empty;
+        public string MakeNo { get; set; } = string.Empty;
+        public string ModelNo { get; set; } = string.Empty;
+        /// <summary>dd/MM/yyyy</summary>
+        public string WarrantyTo { get; set; } = string.Empty;
+        public int DaysLeft { get; set; }
+        public bool ExpiringSoon { get; set; }
+    }
+
+    public class WarrantyAlertsResponseDto
+    {
+        public int Days { get; set; }
+        public int UnderWarrantyCount { get; set; }
+        public int ExpiringSoonCount { get; set; }
+        public List<WarrantyAlertDto> Items { get; set; } = new();
+    }
+
     public class ComplainEquipmentDetailDto
     {
         public int LocationId { get; set; }
