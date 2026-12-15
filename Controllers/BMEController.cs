@@ -993,7 +993,8 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
         [FromQuery] string? financialYearId = "",
         [FromQuery] string? tenderId = "",
         [FromQuery] string? supplierId = "",
-        [FromQuery] string? status = "")
+        [FromQuery] string? status = "",
+        [FromQuery] int? awardOfContractId = null)
         {
             List<AwardOfContractDTO> list = new List<AwardOfContractDTO>(); 
 
@@ -1023,6 +1024,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             // 3. Dynamic Conditions
             List<string> conditions = new List<string>();
 
+            if (awardOfContractId.HasValue) conditions.Add("A.award_of_contract_id = @AwardId");
             if (parsedFinancialYearId > 0)
                 conditions.Add("A.FINANCIAL_YEAR_ID = @FinancialYearId");
 
@@ -1047,6 +1049,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                     using (SqlCommand cmd = new SqlCommand(query, conn))
                     {
                         // 4. Parameters असाइन करना
+                        if (awardOfContractId.HasValue) cmd.Parameters.AddWithValue("@AwardId", awardOfContractId.Value);
                         if (parsedFinancialYearId > 0) cmd.Parameters.AddWithValue("@FinancialYearId", parsedFinancialYearId);
                         if (parsedTenderId > 0) cmd.Parameters.AddWithValue("@TenderId", parsedTenderId);
                         if (parsedSupplierId > 0) cmd.Parameters.AddWithValue("@SupplierId", parsedSupplierId);

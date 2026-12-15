@@ -111,13 +111,6 @@ namespace EMISAPIS.Controllers
             using var conn = new SqlConnection(ConnStr());
             await conn.OpenAsync();
 
-            var getLocationSql = "SELECT location_name FROM maslocations WHERE location_id = @locId";
-            using var locCmd = new SqlCommand(getLocationSql, conn);
-            locCmd.Parameters.AddWithValue("@locId", req.LocationId);
-            var locationName = (await locCmd.ExecuteScalarAsync())?.ToString();
-            if (locationName == null)
-                return BadRequest(new { message = "Location not found" });
-
             using (var dupCmd = new SqlCommand(
                 "SELECT COUNT(*) FROM users WHERE LTRIM(RTRIM(e_mail_id)) = @email OR location_id = @locId", conn))
             {
@@ -127,14 +120,21 @@ namespace EMISAPIS.Controllers
                     return BadRequest(new { message = "This Login ID already exists, or the location already has a User ID" });
             }
 
-            var sql = @"INSERT INTO users (user_name, e_mail_id, password, passcommon, user_type, designation, location_id, pmis, hrms, ems)
-                        VALUES (@userName, @email, @password, @password, 'FU', 'Facility', @locId, 'F', 'F', 'T')";
+            // DME Facility is role 9 under authority 12. Other facilities retain the FU defaults.
+            var sql = @"INSERT INTO users (user_name, e_mail_id, password, passcommon, user_type, designation,
+                                           location_id, pmis, hrms, ems, authority, roleid)
+                        SELECT l.location_name, @email, @password, @password,
+                               CASE WHEN l.authority = 12 THEN 'DME' ELSE 'FU' END, 'Facility',
+                               l.location_id, 'F', 'F', 'T',
+                               CASE WHEN l.authority = 12 THEN 12 END,
+                               CASE WHEN l.authority = 12 THEN 9 END
+                        FROM maslocations l WHERE l.location_id = @locId AND l.location_name IS NOT NULL";
             using var cmd = new SqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("@userName", locationName);
             cmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
             cmd.Parameters.AddWithValue("@password", "salt{yls3DI1n}hash{uTr9CjqETs4TWI85p3sij5xg2Vo=}");
             cmd.Parameters.AddWithValue("@locId", req.LocationId);
-            await cmd.ExecuteNonQueryAsync();
+            if (await cmd.ExecuteNonQueryAsync() == 0)
+                return BadRequest(new { message = "Location not found" });
 
             return Ok(new { message = "Saved Successfully" });
         }

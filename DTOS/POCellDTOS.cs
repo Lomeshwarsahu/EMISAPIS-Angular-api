@@ -86,6 +86,7 @@ public class ContractItemReportDto
         public decimal Percentage { get; set; } // ci.percentage
         public string ItemCodeAsPerTender { get; set; } = string.Empty; // m.item_code_as_per_tender
         public string CoreItemName { get; set; } = string.Empty; // m.item_name
+        public int SupplierId { get; set; }
         public string SupplierName { get; set; } = string.Empty; // s.name
         public string EmailId { get; set; } = string.Empty; // s.email_id
         public string MobileNo { get; set; } = string.Empty; // s.mobile_no

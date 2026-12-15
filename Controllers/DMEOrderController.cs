@@ -252,60 +252,107 @@ WHERE a.po_id = @PoId AND (l.user_id = @UserId OR l.location_id IN (SELECT locat
                 await using var cmd = new SqlCommand(sql, con);
                 cmd.Parameters.AddWithValue("@PoId", poId);
                 cmd.Parameters.AddWithValue("@UserId", userId);
-                await using var reader = await cmd.ExecuteReaderAsync();
-                if (!await reader.ReadAsync())
-                    return NotFound(new { message = "Attachment not found for this purchase order." });
-
-                var isReagent = kind == "reagent";
-                var dbPath = reader[isReagent ? "filePathReagent" : "filePathAccessories"]?.ToString()?.Trim() ?? string.Empty;
-                var isMongo = string.Equals(
-                    reader[isReagent ? "isMongoReagent" : "isMongoAccessories"]?.ToString()?.Trim(), "Y",
-                    StringComparison.OrdinalIgnoreCase);
-                var tPriceId = reader["tPpriceid"] == DBNull.Value ? 0 : Convert.ToInt32(reader["tPpriceid"]);
-
-                if (string.IsNullOrWhiteSpace(dbPath))
-                    return NotFound(new { message = "File not uploaded." });
-
-                // Legacy stores either "~/Upload_Reagent/<file>" (disk) or a bare file name with isMongo* = 'Y'
-                // (TenderItemsPriceGEM/AR → Mongo PriceRAFile / PriceAccFile keyed by tPpriceid).
-                var physicalPath = ResolveIndentPhysicalPath(dbPath, Path.GetFileName(dbPath));
-                if (physicalPath == null)
-                {
-                    var typedFolder = Path.Combine(_emsRoleRoot, isReagent ? "Upload_Reagent" : "Upload_Accessories", Path.GetFileName(dbPath));
-                    if (System.IO.File.Exists(typedFolder))
-                        physicalPath = typedFolder;
-                }
-
-                if (physicalPath == null)
-                {
-                    if (isMongo && tPriceId > 0)
-                    {
-                        var mongoFile = await _mongoService.GetTenderPriceFile(tPriceId, isReagent);
-                        if (mongoFile?.ExtFile is { Length: > 0 })
-                        {
-                            var mongoName = string.IsNullOrWhiteSpace(mongoFile.ExtFileName)
-                                ? $"{kind}_{poId}.pdf"
-                                : Path.GetFileName(mongoFile.ExtFileName);
-                            return File(mongoFile.ExtFile, "application/pdf", mongoName);
-                        }
-                    }
-                    return NotFound(new { message = "File not found on disk." });
-                }
-
-                var downloadName = Path.GetFileName(physicalPath);
-                if (string.IsNullOrWhiteSpace(downloadName))
-                    downloadName = $"{kind}_{poId}.pdf";
-
-                var contentType = downloadName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
-                    ? "application/pdf"
-                    : "application/octet-stream";
-
-                return PhysicalFile(physicalPath, contentType, downloadName);
+                return await ServeTenderPriceAttachmentAsync(cmd, poId, kind);
             }
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = "Error downloading attachment.", detail = ex.Message });
             }
+        }
+
+        /// <summary>
+        /// PO Cell EMSPODashboard "Reagent List" / "Accessories List" download (legacy Download_Reagent /
+        /// Download_Accessories). Same file lookup as <see cref="DownloadPoAttachment"/>, without the facility filter.
+        /// </summary>
+        [HttpGet("pocell-po-attachment")]
+        public async Task<IActionResult> DownloadPoCellAttachment([FromQuery] int poId, [FromQuery] string fileType)
+        {
+            if (poId <= 0)
+                return BadRequest(new { message = "poId is required." });
+
+            var kind = (fileType ?? string.Empty).Trim().ToLowerInvariant();
+            if (kind is not ("reagent" or "accessories"))
+                return BadRequest(new { message = "fileType must be reagent or accessories." });
+
+            const string sql = @"
+SELECT TOP 1
+       ltp.tPpriceid,
+       ltp.filePathReagent,
+       ltp.filePathAccessories,
+       ltp.isMongoReagent,
+       ltp.isMongoAccessories
+FROM dbo.PURCHASE_ORDER a
+INNER JOIN dbo.po_items pi ON pi.po_id = a.po_id
+INNER JOIN dbo.tender_items ti ON ti.tender_id = a.tender_id AND ti.item_id = pi.item_id
+INNER JOIN dbo.live_tender_price ltp ON ltp.supplier_id = a.supplier_id AND ltp.tender_item_id = ti.tender_item_id
+WHERE a.po_id = @PoId";
+
+            try
+            {
+                await using var con = new SqlConnection(_connectionString);
+                await con.OpenAsync();
+                await using var cmd = new SqlCommand(sql, con);
+                cmd.Parameters.AddWithValue("@PoId", poId);
+                return await ServeTenderPriceAttachmentAsync(cmd, poId, kind);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error downloading attachment.", detail = ex.Message });
+            }
+        }
+
+        /// <summary>Reads one live_tender_price row from <paramref name="cmd"/> and returns its reagent/accessories file.</summary>
+        private async Task<IActionResult> ServeTenderPriceAttachmentAsync(SqlCommand cmd, int poId, string kind)
+        {
+            await using var reader = await cmd.ExecuteReaderAsync();
+            if (!await reader.ReadAsync())
+                return NotFound(new { message = "Attachment not found for this purchase order." });
+
+            var isReagent = kind == "reagent";
+            var dbPath = reader[isReagent ? "filePathReagent" : "filePathAccessories"]?.ToString()?.Trim() ?? string.Empty;
+            var isMongo = string.Equals(
+                reader[isReagent ? "isMongoReagent" : "isMongoAccessories"]?.ToString()?.Trim(), "Y",
+                StringComparison.OrdinalIgnoreCase);
+            var tPriceId = reader["tPpriceid"] == DBNull.Value ? 0 : Convert.ToInt32(reader["tPpriceid"]);
+
+            if (string.IsNullOrWhiteSpace(dbPath))
+                return NotFound(new { message = "File not uploaded." });
+
+            // Legacy stores either "~/Upload_Reagent/<file>" (disk) or a bare file name with isMongo* = 'Y'
+            // (TenderItemsPriceGEM/AR → Mongo PriceRAFile / PriceAccFile keyed by tPpriceid).
+            var physicalPath = ResolveIndentPhysicalPath(dbPath, Path.GetFileName(dbPath));
+            if (physicalPath == null)
+            {
+                var typedFolder = Path.Combine(_emsRoleRoot, isReagent ? "Upload_Reagent" : "Upload_Accessories", Path.GetFileName(dbPath));
+                if (System.IO.File.Exists(typedFolder))
+                    physicalPath = typedFolder;
+            }
+
+            if (physicalPath == null)
+            {
+                if (isMongo && tPriceId > 0)
+                {
+                    var mongoFile = await _mongoService.GetTenderPriceFile(tPriceId, isReagent);
+                    if (mongoFile?.ExtFile is { Length: > 0 })
+                    {
+                        var mongoName = string.IsNullOrWhiteSpace(mongoFile.ExtFileName)
+                            ? $"{kind}_{poId}.pdf"
+                            : Path.GetFileName(mongoFile.ExtFileName);
+                        return File(mongoFile.ExtFile, "application/pdf", mongoName);
+                    }
+                }
+                return NotFound(new { message = "File not found on disk." });
+            }
+
+            var downloadName = Path.GetFileName(physicalPath);
+            if (string.IsNullOrWhiteSpace(downloadName))
+                downloadName = $"{kind}_{poId}.pdf";
+
+            var contentType = downloadName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                ? "application/pdf"
+                : "application/octet-stream";
+
+            return PhysicalFile(physicalPath, contentType, downloadName);
         }
 
         /// <summary>PODashboardDMEFAC Print → rdlcPoReport.aspx — printable purchase order for facility user.</summary>
