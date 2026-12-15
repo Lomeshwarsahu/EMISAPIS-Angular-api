@@ -89,7 +89,7 @@ namespace EMISAPIS.Controllers
                 list.Add(new DHSFacilityGridDto
                 {
                     FacilityTypeId = Convert.ToInt32(dr["facility_type_id"]),
-                    Authority = Convert.ToInt32(dr["authority"]),
+                    Authority = dr["authority"] == DBNull.Value ? 0 : Convert.ToInt32(dr["authority"]),
                     LocationId = Convert.ToInt32(dr["location_id"]),
                     LocationName = dr["location_name"]?.ToString() ?? string.Empty,
                     District = dr["District"]?.ToString() ?? string.Empty,
@@ -114,13 +114,24 @@ namespace EMISAPIS.Controllers
             var getLocationSql = "SELECT location_name FROM maslocations WHERE location_id = @locId";
             using var locCmd = new SqlCommand(getLocationSql, conn);
             locCmd.Parameters.AddWithValue("@locId", req.LocationId);
-            var locationName = (await locCmd.ExecuteScalarAsync())?.ToString() ?? string.Empty;
+            var locationName = (await locCmd.ExecuteScalarAsync())?.ToString();
+            if (locationName == null)
+                return BadRequest(new { message = "Location not found" });
+
+            using (var dupCmd = new SqlCommand(
+                "SELECT COUNT(*) FROM users WHERE LTRIM(RTRIM(e_mail_id)) = @email OR location_id = @locId", conn))
+            {
+                dupCmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
+                dupCmd.Parameters.AddWithValue("@locId", req.LocationId);
+                if (Convert.ToInt32(await dupCmd.ExecuteScalarAsync()) > 0)
+                    return BadRequest(new { message = "This Login ID already exists, or the location already has a User ID" });
+            }
 
             var sql = @"INSERT INTO users (user_name, e_mail_id, password, passcommon, user_type, designation, location_id, pmis, hrms, ems)
                         VALUES (@userName, @email, @password, @password, 'FU', 'Facility', @locId, 'F', 'F', 'T')";
             using var cmd = new SqlCommand(sql, conn);
             cmd.Parameters.AddWithValue("@userName", locationName);
-            cmd.Parameters.AddWithValue("@email", req.EmailId);
+            cmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
             cmd.Parameters.AddWithValue("@password", "salt{yls3DI1n}hash{uTr9CjqETs4TWI85p3sij5xg2Vo=}");
             cmd.Parameters.AddWithValue("@locId", req.LocationId);
             await cmd.ExecuteNonQueryAsync();
@@ -430,7 +441,7 @@ namespace EMISAPIS.Controllers
                 list.Add(new MedFacilityGridDto
                 {
                     FacilityTypeId = Convert.ToInt32(dr["facility_type_id"]),
-                    Authority = Convert.ToInt32(dr["authority"]),
+                    Authority = dr["authority"] == DBNull.Value ? 0 : Convert.ToInt32(dr["authority"]),
                     LocationId = Convert.ToInt32(dr["location_id"]),
                     LocationName = dr["location_name"]?.ToString() ?? string.Empty,
                     District = dr["District"]?.ToString() ?? string.Empty,
@@ -469,7 +480,7 @@ namespace EMISAPIS.Controllers
             cmd.Parameters.AddWithValue("@addr3", req.Address3 ?? string.Empty);
             cmd.Parameters.AddWithValue("@mob", req.MobileNo);
             cmd.Parameters.AddWithValue("@contact", req.ContactPerson ?? string.Empty);
-            cmd.Parameters.AddWithValue("@email", req.EmailId);
+            cmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
             await cmd.ExecuteNonQueryAsync();
 
             return Ok(new { message = "Saved Successfully" });

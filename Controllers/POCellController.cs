@@ -103,6 +103,89 @@ namespace EMISAPIS.Controllers
             }
         }
 
+        // Drill-down for the "No Of Consignee" count on the Health Facility Users grid.
+        // Count there is grouped by (facility_type_id, authority), so filter by both to match it.
+        [HttpGet("GetConsigneeDetails")]
+        public async Task<IActionResult> GetConsigneeDetails([FromQuery] int facilityTypeId, [FromQuery] int authority = 0)
+        {
+            var rows = new List<object>();
+            string sql = @"
+        SELECT f.location_id, f.location_name,
+               ISNULL(d.DBStart_Name_En, '') AS district,
+               ISNULL(f.mob_no, '') AS mob_no,
+               ISNULL(f.email_id, '') AS email_id,
+               ISNULL(f.conduct_person, '') AS conduct_person
+        FROM maslocations f
+        LEFT OUTER JOIN Districts d ON d.DP_DistrictID = f.DP_DistrictID
+        WHERE f.facility_type_id = @ftId AND ISNULL(f.authority, 0) = @authority
+        ORDER BY d.DBStart_Name_En, f.location_name";
+            try
+            {
+                using var conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                using var cmd = new SqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue("@ftId", facilityTypeId);
+                cmd.Parameters.AddWithValue("@authority", authority);
+                await conn.OpenAsync();
+                using var dr = await cmd.ExecuteReaderAsync();
+                while (await dr.ReadAsync())
+                {
+                    rows.Add(new
+                    {
+                        LocationId = Convert.ToInt32(dr["location_id"]),
+                        LocationName = dr["location_name"]?.ToString() ?? "",
+                        District = dr["district"]?.ToString() ?? "",
+                        MobileNo = dr["mob_no"]?.ToString() ?? "",
+                        EmailId = dr["email_id"]?.ToString() ?? "",
+                        ContactPerson = dr["conduct_person"]?.ToString() ?? ""
+                    });
+                }
+                return Ok(rows);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error pulling consignee details.", error = ex.Message });
+            }
+        }
+
+        // Drill-down for the "No Of User" count. That count is per facility_type_id only, so filter by it alone.
+        [HttpGet("GetFacilityUserDetails")]
+        public async Task<IActionResult> GetFacilityUserDetails([FromQuery] int facilityTypeId)
+        {
+            var rows = new List<object>();
+            string sql = @"
+        SELECT u.user_id, ISNULL(u.user_name, '') AS user_name, ISNULL(u.e_mail_id, '') AS e_mail_id,
+               ISNULL(l.location_name, '') AS location_name, ISNULL(d.DBStart_Name_En, '') AS district
+        FROM users u
+        INNER JOIN maslocations l ON l.location_id = u.location_id
+        LEFT OUTER JOIN Districts d ON d.DP_DistrictID = l.DP_DistrictID
+        WHERE l.facility_type_id = @ftId
+        ORDER BY u.user_id";
+            try
+            {
+                using var conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                using var cmd = new SqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue("@ftId", facilityTypeId);
+                await conn.OpenAsync();
+                using var dr = await cmd.ExecuteReaderAsync();
+                while (await dr.ReadAsync())
+                {
+                    rows.Add(new
+                    {
+                        UserId = Convert.ToInt32(dr["user_id"]),
+                        UserName = dr["user_name"]?.ToString() ?? "",
+                        EmailId = dr["e_mail_id"]?.ToString() ?? "",
+                        LocationName = dr["location_name"]?.ToString() ?? "",
+                        District = dr["district"]?.ToString() ?? ""
+                    });
+                }
+                return Ok(rows);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error pulling facility user details.", error = ex.Message });
+            }
+        }
+
 
         [HttpGet("GetProgramFacilityList")]
         public async Task<IActionResult> GetProgramFacilityList()
@@ -3133,29 +3216,31 @@ END";
         public async Task<IActionResult> AddLocation([FromBody] LocationDto request)
         {
             // 1. Input Validation (Mirroring your legacy if-condition)
+            // Mobile No, Email and Address 1 are optional (stored as empty string when not given).
             if (string.IsNullOrWhiteSpace(request.LocationName) ||
+                string.IsNullOrWhiteSpace(request.DpDistrictId) ||
                 request.DpDistrictId == "0" ||
-                string.IsNullOrWhiteSpace(request.MobileNo) ||
-                string.IsNullOrWhiteSpace(request.Address1) ||
-                string.IsNullOrWhiteSpace(request.EmailId))
+                string.IsNullOrWhiteSpace(request.FacilityTypeId) ||
+                request.FacilityTypeId == "0")
             {
-                return BadRequest(new { message = "Please Enter Location Name/District/Address1/Mobile No/Email" });
-            }
-
-            // 2. Logic for UserId (Mirroring your lblDID logic)
-            string userId = "0";
-            if (request.Did == "12")
-            {
-                userId = request.McName;
+                return BadRequest(new { message = "Please Enter Consignee Name/District/Facility Type" });
             }
 
             string connString = _config.GetConnectionString("DefaultConnection");
 
-            // 3. Parameterized SQL Query (Secure against SQL Injection)
+            // Authority (FK -> facility_aut): the grid row's DID when it is a real facility_aut_id,
+            // else the facility type's own authority. Grid rows with NULL authority send DID 0, which
+            // broke the FK (maslocations_fk1). user_id = MC Name only when the authority is 12 (legacy lblDID logic).
+            // No row inserted = unknown facility type or no valid authority -> 400.
             string sqlQuery = @"INSERT INTO maslocations 
                         (location_name, user_id, DP_DistrictID, facility_type_id, authority, address_1, address_2, address_3, mob_no, conduct_person, email_id) 
-                        VALUES 
-                        (@LocationName, @UserId, @DpDistrictId, @FacilityTypeId, @Authority, @Address1, @Address2, @Address3, @MobileNo, @ConductPerson, @EmailId)";
+                        SELECT @LocationName, CASE WHEN a.facility_aut_id = 12 THEN @McName ELSE '0' END, @DpDistrictId,
+                               ft.facility_type_id, a.facility_aut_id, @Address1, @Address2, @Address3, @MobileNo, @ConductPerson, @EmailId
+                        FROM facility_type ft
+                        INNER JOIN facility_aut a ON a.facility_aut_id = ISNULL(
+                            (SELECT x.facility_aut_id FROM facility_aut x WHERE x.facility_aut_id = TRY_CAST(@Authority AS int)),
+                            ft.authority)
+                        WHERE ft.facility_type_id = TRY_CAST(@FacilityTypeId AS int)";
 
             try
             {
@@ -3165,19 +3250,20 @@ END";
                     {
                         // Add parameters
                         cmd.Parameters.AddWithValue("@LocationName", request.LocationName);
-                        cmd.Parameters.AddWithValue("@UserId", userId);
+                        cmd.Parameters.AddWithValue("@McName", request.McName ?? "0");
                         cmd.Parameters.AddWithValue("@DpDistrictId", request.DpDistrictId);
-                        cmd.Parameters.AddWithValue("@FacilityTypeId", request.FacilityTypeId ?? (object)DBNull.Value);
+                        cmd.Parameters.AddWithValue("@FacilityTypeId", request.FacilityTypeId);
                         cmd.Parameters.AddWithValue("@Authority", request.Did ?? (object)DBNull.Value);
-                        cmd.Parameters.AddWithValue("@Address1", request.Address1);
+                        cmd.Parameters.AddWithValue("@Address1", request.Address1 ?? "");
                         cmd.Parameters.AddWithValue("@Address2", request.Address2 ?? (object)DBNull.Value);
                         cmd.Parameters.AddWithValue("@Address3", request.Address3 ?? (object)DBNull.Value);
-                        cmd.Parameters.AddWithValue("@MobileNo", request.MobileNo);
+                        cmd.Parameters.AddWithValue("@MobileNo", request.MobileNo ?? "");
                         cmd.Parameters.AddWithValue("@ConductPerson", request.ConductPerson ?? (object)DBNull.Value);
-                        cmd.Parameters.AddWithValue("@EmailId", request.EmailId);
+                        cmd.Parameters.AddWithValue("@EmailId", request.EmailId ?? "");
 
                         await conn.OpenAsync();
-                        await cmd.ExecuteNonQueryAsync();
+                        if (await cmd.ExecuteNonQueryAsync() == 0)
+                            return BadRequest(new { message = "Facility type or its authority not found. Please check the facility type master." });
                     }
                 }
 
