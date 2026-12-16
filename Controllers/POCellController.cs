@@ -356,6 +356,7 @@ namespace EMISAPIS.Controllers
         public async Task<IActionResult> GetPoDashboardActual([FromBody] PoDashboardRequestDto request)
         {
             var reportData = new List<PoDashboardResponseDto>();
+            var totalCount = 0;
             string connString = _config.GetConnectionString("DefaultConnection");
 
             // --- 1. DYNAMIC JOIN CLAUSE CONDITION LOGIC ---
@@ -397,8 +398,12 @@ namespace EMISAPIS.Controllers
                     }
 
                     // --- 3. CORE DYNAMIC MONOLITHIC SQL QUERY STRING ---
+                    // Wrapped in a CTE so search / sort / OFFSET paging run on the final grid columns.
                     string sqlQuery = $@"
+                    WITH q AS (
                     SELECT E.YEAR, a.OUTWARD_NO, a.PO_NO,
+                           a.po_date AS po_raw_date,
+                           (CASE WHEN a.soissueDT IS NULL THEN a.po_date ELSE a.soissueDT END) AS po_sort_date,
                            CONVERT(VARCHAR(10), (CASE WHEN a.soissueDT IS NULL THEN a.po_date ELSE a.soissueDT END), 103) AS po_date,
                            ISNULL(pi.po_value, 0) AS po_value, 
                            ISNULL(pi.total_po_value, 0) AS total_po_value, 
@@ -437,7 +442,26 @@ namespace EMISAPIS.Controllers
                         SELECT ltp.filePathAccessories, ltp.filePathReagent, supplier_id, ltp.tender_item_id FROM live_tender_price ltp 
                     ) ltp ON ltp.supplier_id = a.supplier_id AND ltp.tender_item_id = ti.tender_item_id
                     WHERE 1=1 {whClause}
-                    ORDER BY a.po_date DESC";
+                    )
+                    SELECT COUNT(*) OVER () AS TotalRows, q.*
+                    FROM q
+                    WHERE (@Search IS NULL
+                           OR q.PO_NO LIKE @Search OR q.OUTWARD_NO LIKE @Search OR q.ITEM_NAME LIKE @Search
+                           OR q.CODE LIKE @Search OR q.SUPPLIER_NAME LIKE @Search OR q.TENDER_NO LIKE @Search
+                           OR q.STATUS LIKE @Search OR q.YEAR LIKE @Search OR q.Potype LIKE @Search)
+                    ORDER BY {PoDashboardOrderBy(request.SortBy, request.SortDir)}";
+
+                    var search = request.Search?.Trim();
+                    cmd.Parameters.AddWithValue("@Search", string.IsNullOrEmpty(search) ? DBNull.Value : "%" + search + "%");
+
+                    var paged = request.Page > 0;
+                    var pageSize = Math.Clamp(request.PageSize, 1, 500);
+                    if (paged)
+                    {
+                        sqlQuery += "\n                    OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
+                        cmd.Parameters.AddWithValue("@Offset", (request.Page - 1) * pageSize);
+                        cmd.Parameters.AddWithValue("@PageSize", pageSize);
+                    }
 
                     cmd.CommandText = sqlQuery;
                     cmd.Connection = conn;
@@ -448,6 +472,7 @@ namespace EMISAPIS.Controllers
                     {
                         while (await dr.ReadAsync())
                         {
+                            totalCount = Convert.ToInt32(dr["TotalRows"]);
                             reportData.Add(new PoDashboardResponseDto
                             {
                                 Year = dr["YEAR"]?.ToString() ?? string.Empty,
@@ -485,7 +510,40 @@ namespace EMISAPIS.Controllers
                 }
             }
 
+            if (request.Page > 0)
+                return Ok(new PagedListDto<PoDashboardResponseDto>
+                {
+                    Items = reportData, TotalCount = totalCount,
+                    Page = request.Page, PageSize = Math.Clamp(request.PageSize, 1, 500),
+                });
             return Ok(reportData); // Angular compatible standard JSON payload return array
+        }
+
+        /// <summary>Whitelisted ORDER BY for the PO dashboard grid (never interpolates client text).</summary>
+        private static string PoDashboardOrderBy(string? sortBy, string? sortDir)
+        {
+            var dir = string.Equals(sortDir, "asc", StringComparison.OrdinalIgnoreCase) ? "ASC" : "DESC";
+            var column = sortBy switch
+            {
+                "PoNo" => "q.PO_NO",
+                "PoDate" => "q.po_sort_date",
+                "OutwardNo" => "q.OUTWARD_NO",
+                "ItemName" => "q.ITEM_NAME",
+                "Code" => "q.CODE",
+                "PoItemsKey" => "q.po_items_key",
+                "PoQty" => "q.POQTY",
+                "PoValue" => "q.po_value",
+                "SupplierName" => "q.SUPPLIER_NAME",
+                "TenderNo" => "q.TENDER_NO",
+                "Year" => "q.YEAR",
+                "Status" => "q.STATUS",
+                "PoType" => "q.Potype",
+                _ => null,
+            };
+            // Legacy default: newest PO date first. PO_ID / item_id keep page boundaries stable.
+            return column == null
+                ? "q.po_raw_date DESC, q.PO_ID DESC, q.item_id"
+                : $"{column} {dir}, q.PO_ID DESC, q.item_id";
         }
 
         [HttpGet("GetActiveContractItemsReport")]

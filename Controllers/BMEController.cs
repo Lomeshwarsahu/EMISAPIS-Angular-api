@@ -994,9 +994,19 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
         [FromQuery] string? tenderId = "",
         [FromQuery] string? supplierId = "",
         [FromQuery] string? status = "",
-        [FromQuery] int? awardOfContractId = null)
+        [FromQuery] int? awardOfContractId = null,
+        [FromQuery] int page = 0,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? search = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] string? sortDir = null)
         {
             List<AwardOfContractDTO> list = new List<AwardOfContractDTO>(); 
+            // page > 0 → PagedListDto (EMS RC dashboard); page = 0 → legacy plain list.
+            var paged = page > 0;
+            pageSize = Math.Clamp(pageSize, 1, 500);
+            var totalCount = 0;
+            var searchText = search?.Trim();
 
           
             int parsedFinancialYearId = int.TryParse(financialYearId?.Trim(), out int fy) ? fy : 0;
@@ -1004,9 +1014,11 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             int parsedSupplierId = int.TryParse(supplierId?.Trim(), out int s) ? s : 0;
             string parsedStatus = status?.Trim() ?? "";
 
-            // 2. Base Query
+            // 2. Base Query (raw dates kept for sorting; wrapped in a CTE for search / paging)
             string query = @"
         SELECT 
+            A.CONTRACT_DATE AS CONTRACT_DATE_RAW, C.TENDER_DATE AS TENDER_DATE_RAW,
+            A.CONTRACT_SIGN_DATE AS CONTRACT_SIGN_DATE_RAW, A.CONTRACT_END_DATE AS CONTRACT_END_DATE_RAW,
             A.CONTRACT_NUMBER, convert(varchar, A.CONTRACT_DATE, 103) AS CONTRACT_DATE, 
             A.SUPPLIER_ID, B.NAME, A.CONTRACT_TYPE, A.CONTRACT_DESCRIPTION, 
             C.TENDER_NO, convert(varchar, C.TENDER_DATE, 103) AS TENDER_DATE, A.TENDER_ID,
@@ -1042,6 +1054,18 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                 query += " WHERE " + string.Join(" AND ", conditions);
             }
 
+            query = $@"
+        WITH q AS ({query})
+        SELECT COUNT(*) OVER () AS TotalRows, q.*
+        FROM q
+        WHERE (@Search IS NULL
+               OR q.CONTRACT_NUMBER LIKE @Search OR q.NAME LIKE @Search OR q.TENDER_NO LIKE @Search
+               OR q.CONTRACT_DATE LIKE @Search OR q.CONTRACT_END_DATE LIKE @Search
+               OR CAST(q.CONTRACT_DURATION AS VARCHAR(50)) LIKE @Search)
+        ORDER BY {RcReportOrderBy(sortBy, sortDir)}";
+            if (paged)
+                query += "\n        OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
+
             try
             {
                 using (SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection")))
@@ -1054,6 +1078,12 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                         if (parsedTenderId > 0) cmd.Parameters.AddWithValue("@TenderId", parsedTenderId);
                         if (parsedSupplierId > 0) cmd.Parameters.AddWithValue("@SupplierId", parsedSupplierId);
                         if (!string.IsNullOrEmpty(parsedStatus) && parsedStatus != "0") cmd.Parameters.AddWithValue("@Status", parsedStatus);
+                        cmd.Parameters.AddWithValue("@Search", string.IsNullOrEmpty(searchText) ? DBNull.Value : "%" + searchText + "%");
+                        if (paged)
+                        {
+                            cmd.Parameters.AddWithValue("@Offset", (page - 1) * pageSize);
+                            cmd.Parameters.AddWithValue("@PageSize", pageSize);
+                        }
 
                         await conn.OpenAsync();
 
@@ -1061,6 +1091,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                         {
                             while (await reader.ReadAsync())
                             {
+                                totalCount = Convert.ToInt32(reader["TotalRows"]);
                                 AwardOfContractDTO data = new AwardOfContractDTO
                                 {
                                     // Strings
@@ -1095,12 +1126,37 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                     }
                 }
 
+                if (paged)
+                    return Ok(new PagedListDto<AwardOfContractDTO> { Items = list, TotalCount = totalCount, Page = page, PageSize = pageSize });
                 return Ok(list);
             }
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = "Error fetching contract details", error = ex.Message });
             }
+        }
+
+        /// <summary>Whitelisted ORDER BY for the RC dashboard grid (never interpolates client text).</summary>
+        private static string RcReportOrderBy(string? sortBy, string? sortDir)
+        {
+            var dir = string.Equals(sortDir, "asc", StringComparison.OrdinalIgnoreCase) ? "ASC" : "DESC";
+            var column = sortBy switch
+            {
+                "contractNumber" => "q.CONTRACT_NUMBER",
+                "contractDate" => "q.CONTRACT_DATE_RAW",
+                "supplierName" => "q.NAME",
+                "tenderNo" => "q.TENDER_NO",
+                "tenderDate" => "q.TENDER_DATE_RAW",
+                "contractDuration" => "q.CONTRACT_DURATION",
+                "contractSignDate" => "q.CONTRACT_SIGN_DATE_RAW",
+                "contractEndDate" => "q.CONTRACT_END_DATE_RAW",
+                "status" => "q.status",
+                _ => null,
+            };
+            // Default: newest contract first; award_of_contract_id keeps page boundaries stable.
+            return column == null
+                ? "q.award_of_contract_id DESC"
+                : $"{column} {dir}, q.award_of_contract_id DESC";
         }
 
 

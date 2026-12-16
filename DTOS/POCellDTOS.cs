@@ -43,6 +43,13 @@ public class SaveProgramRequestDto
         public string TenderId { get; set; } = "0";    // ddlTender.SelectedValue
         public string SupplierId { get; set; } = "";   // ddlSupplier.SelectedValue
         public string StatusId { get; set; } = "0";    // ddlStatus.SelectedValue
+        /// <summary>1-based page; 0 = legacy full list (plain array).</summary>
+        public int Page { get; set; } = 0;
+        public int PageSize { get; set; } = 50;
+        public string? Search { get; set; }
+        /// <summary>Grid column key (PoNo, PoDate, ...); unknown keys fall back to PO date.</summary>
+        public string? SortBy { get; set; }
+        public string? SortDir { get; set; }
     }
     public class PoDashboardResponseDto
     {
