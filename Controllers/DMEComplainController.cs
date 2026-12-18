@@ -219,14 +219,14 @@ SELECT w.item_detail_id, w.item_id, w.item_name, w.location_name, w.make_no, w.m
        DATEDIFF(DAY, CAST(GETDATE() AS DATE), w.warranty_to) AS days_left
 FROM (
     SELECT e.existing_item_id AS item_detail_id, e.item_id, mi.item_name, m.location_name,
-           e.make_no, e.model AS model_no, TRY_CONVERT(DATE, e.warranty_upto) AS warranty_to
+           e.make_no, e.model AS model_no, e.warranty_upto AS warranty_to
     FROM dbo.existing_item e
     INNER JOIN dbo.maslocations m ON m.location_id = e.location_id
     INNER JOIN dbo.masitems mi ON mi.item_id = e.item_id
     WHERE e.supplied = 'CGMSC' AND m.user_id = @UserId
     UNION ALL
     SELECT ri.item_detail_id, pi.item_id, mi.item_name, l.location_name,
-           ri.make_no, ri.model_no, TRY_CONVERT(DATE, ri.warenty_to) AS warranty_to
+           ri.make_no, ri.model_no, ri.warenty_to AS warranty_to
     FROM dbo.receipts r
     INNER JOIN dbo.receipt_item_details ri ON ri.receipt_id = r.receipt_id
     INNER JOIN dbo.maslocations l ON l.location_id = r.location_id
