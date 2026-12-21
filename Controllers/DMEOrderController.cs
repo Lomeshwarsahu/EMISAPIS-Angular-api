@@ -1470,17 +1470,18 @@ FROM dbo.users WHERE user_id = @UserId";
 
             if (letter == null || letter.Length == 0)
                 return BadRequest(new { message = "Please Select Document to Upload." });
-            if (spec == null || spec.Length == 0)
-                return BadRequest(new { message = "Please Upload Specificaiton in Single PDF File" });
+            // Specification PDF is optional; covering letter is mandatory.
+            if (spec != null && spec.Length == 0)
+                spec = null;
 
             static bool IsPdf(IFormFile f) =>
                 Path.GetExtension(f.FileName).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
 
-            if (!IsPdf(letter) || !IsPdf(spec))
+            if (!IsPdf(letter) || (spec != null && !IsPdf(spec)))
                 return BadRequest(new { message = "Please upload pdf file only" });
             if (letter.Length > 2_000_000)
                 return BadRequest(new { message = "You can't upload file more then 2 mb." });
-            if (spec.Length > 5_000_000)
+            if (spec != null && spec.Length > 5_000_000)
                 return BadRequest(new { message = "You can't upload file more then 5 mb." });
 
             try
@@ -1518,21 +1519,29 @@ FROM dbo.users WHERE user_id = @UserId";
                 Directory.CreateDirectory(_indentUploadsRoot);
                 var stamp = $"ID{DateTime.Now.Day}{DateTime.Now.Month}{DateTime.Now:yy}_{indentId}";
                 var letterName = $"{stamp}_indentDoc.pdf";
-                var specName = $"{stamp}_indentSpex.pdf";
+                string? specName = $"{stamp}_indentSpex.pdf";
                 var letterPhysical = Path.Combine(_indentUploadsRoot, letterName);
                 var specPhysical = Path.Combine(_indentUploadsRoot, specName);
                 var letterDbPath = $"~/Uploads/{letterName}";
-                var specDbPath = $"~/Uploads/{specName}";
+                string? specDbPath = $"~/Uploads/{specName}";
+                if (spec == null)
+                {
+                    specName = null;
+                    specDbPath = null;
+                }
 
                 await using (var letterStream = System.IO.File.Create(letterPhysical))
                     await letter.CopyToAsync(letterStream);
-                await using (var specStream = System.IO.File.Create(specPhysical))
+                if (spec != null)
+                {
+                    await using var specStream = System.IO.File.Create(specPhysical);
                     await spec.CopyToAsync(specStream);
+                }
 
                 const string updateSql = @"
 UPDATE dbo.mas_indentfacility
-SET pathSpex = @PathSpex,
-    filenameSpex = @FileSpex,
+SET pathSpex = COALESCE(@PathSpex, pathSpex),
+    filenameSpex = COALESCE(@FileSpex, filenameSpex),
     path = @Path,
     filename = @FileName,
     Status = 'C',
@@ -1543,8 +1552,8 @@ WHERE indentid = @IndentId AND user_id = @UserId AND directorate_id = 12";
 
                 await using (var updateCmd = new SqlCommand(updateSql, conn))
                 {
-                    updateCmd.Parameters.AddWithValue("@PathSpex", specDbPath);
-                    updateCmd.Parameters.AddWithValue("@FileSpex", specName);
+                    updateCmd.Parameters.AddWithValue("@PathSpex", (object?)specDbPath ?? DBNull.Value);
+                    updateCmd.Parameters.AddWithValue("@FileSpex", (object?)specName ?? DBNull.Value);
                     updateCmd.Parameters.AddWithValue("@Path", letterDbPath);
                     updateCmd.Parameters.AddWithValue("@FileName", letterName);
                     updateCmd.Parameters.AddWithValue("@DispatchNo", dispatchNo);
