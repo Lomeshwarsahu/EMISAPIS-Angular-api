@@ -71,7 +71,10 @@ namespace EMISAPIS.Controllers
 
                 var physicalPath = IndentLetterCandidates(dbPath, fileName).FirstOrDefault(System.IO.File.Exists);
                 if (physicalPath == null)
-                    return NotFound(new { message = "File not found on server." });
+                {
+                    var missing = Path.GetFileName(!string.IsNullOrWhiteSpace(fileName) ? fileName : dbPath.Replace('\\', '/'));
+                    return NotFound(new { message = $"File {missing} not found on server (Uploads folder)." });
+                }
 
                 var downloadName = Path.GetFileName(!string.IsNullOrWhiteSpace(fileName) ? fileName : physicalPath);
                 if (string.IsNullOrWhiteSpace(downloadName))
@@ -357,7 +360,7 @@ GROUP BY
     a.DispatchNo,
     a.DispatchDT,
     a.entrydate
-ORDER BY a.indentdate DESC";
+ORDER BY a.entrydate DESC, a.indentid DESC";
 
                 //string query = $@"SELECT
                 //    a.indentno AS description,
@@ -798,9 +801,10 @@ ORDER BY a.indentdate DESC";
                 string fileName = replacedIndentCode + "_indentDoc" + ".pdf";
                 filePath = "~/Uploads/" + fileName;
 
-                string uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
-                Directory.CreateDirectory(uploadsFolder);
-                string physicalPath = Path.Combine(uploadsFolder, fileName);
+                // Same folder as the facility letter (FileStorage:IndentUploadsPath, else <LegacyRoot>/Uploads),
+                // so the "Download Directorate Indent Letter" lookup finds it on the hosted server.
+                Directory.CreateDirectory(_indentUploadsRoot);
+                string physicalPath = Path.Combine(_indentUploadsRoot, fileName);
 
                 using (var stream = new FileStream(physicalPath, FileMode.Create))
                 {
