@@ -1,4 +1,5 @@
 using EMISAPIS.DTOS;
+using EMISAPIS.Helpers;
 using EMISAPIS.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
@@ -14,11 +15,114 @@ namespace EMISAPIS.Controllers
     public class DMEIndentController : ControllerBase
     {
         private readonly string _connectionString;
+        private readonly string _emsRoleRoot;
+        private readonly string _indentUploadsRoot;
+        private readonly string _contentRoot;
 
-        public DMEIndentController(IConfiguration configuration)
+        public DMEIndentController(IConfiguration configuration, IWebHostEnvironment env)
         {
             _connectionString = configuration.GetConnectionString("DefaultConnection")
                 ?? throw new InvalidOperationException("DefaultConnection missing.");
+
+            _emsRoleRoot = LegacyFileRoot.Resolve(configuration, env);
+            var configured = configuration["FileStorage:IndentUploadsPath"];
+            _indentUploadsRoot = string.IsNullOrWhiteSpace(configured)
+                ? Path.GetFullPath(Path.Combine(_emsRoleRoot, "Uploads"))
+                : Path.GetFullPath(configured);
+            _contentRoot = env.ContentRootPath;
+        }
+
+        /// <summary>ConsolidatedIndentDME_App.aspx "Download Facility Indent Letter" — mas_indentfacility.path/filename.</summary>
+        [HttpGet("Indent/{indentId:int}/facility-letter")]
+        public Task<IActionResult> DownloadFacilityIndentLetter(int indentId) =>
+            DownloadIndentLetterAsync(indentId,
+                "SELECT TOP 1 ISNULL(path, '') AS FilePath, ISNULL(filename, '') AS FileName FROM dbo.mas_indentfacility WHERE indentid = @IndentId",
+                $"facility_indent_{indentId}.pdf");
+
+        /// <summary>ConsolidatedIndentDME_App.aspx "Download Directorate Indent Letter" — MAS_DEPApproval.FilePath/FileName.</summary>
+        [HttpGet("Indent/{indentId:int}/directorate-letter")]
+        public Task<IActionResult> DownloadDirectorateIndentLetter(int indentId) =>
+            DownloadIndentLetterAsync(indentId,
+                "SELECT TOP 1 ISNULL(FilePath, '') AS FilePath, ISNULL(FileName, '') AS FileName FROM dbo.MAS_DEPApproval WHERE indentid = @IndentId ORDER BY entrydate DESC",
+                $"directorate_indent_{indentId}.pdf");
+
+        private async Task<IActionResult> DownloadIndentLetterAsync(int indentId, string sql, string fallbackName)
+        {
+            if (indentId <= 0)
+                return BadRequest(new { message = "indentId is required." });
+
+            try
+            {
+                string dbPath, fileName;
+                await using (var conn = new SqlConnection(_connectionString))
+                {
+                    await conn.OpenAsync();
+                    await using var cmd = new SqlCommand(sql, conn);
+                    cmd.Parameters.AddWithValue("@IndentId", indentId);
+                    await using var reader = await cmd.ExecuteReaderAsync();
+                    if (!await reader.ReadAsync())
+                        return NotFound(new { message = "File not uploaded for this indent." });
+                    dbPath = reader["FilePath"]?.ToString()?.Trim() ?? string.Empty;
+                    fileName = reader["FileName"]?.ToString()?.Trim() ?? string.Empty;
+                }
+
+                if (string.IsNullOrWhiteSpace(dbPath) && string.IsNullOrWhiteSpace(fileName))
+                    return NotFound(new { message = "File not uploaded for this indent." });
+
+                var physicalPath = IndentLetterCandidates(dbPath, fileName).FirstOrDefault(System.IO.File.Exists);
+                if (physicalPath == null)
+                    return NotFound(new { message = "File not found on server." });
+
+                var downloadName = Path.GetFileName(!string.IsNullOrWhiteSpace(fileName) ? fileName : physicalPath);
+                if (string.IsNullOrWhiteSpace(downloadName))
+                    downloadName = fallbackName;
+                if (!downloadName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                    downloadName += ".pdf";
+
+                return PhysicalFile(physicalPath, "application/pdf", downloadName);
+            }
+            catch (SqlException ex)
+            {
+                return StatusCode(500, new { message = "Error downloading indent letter.", detail = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Legacy stores "~/Uploads/x.pdf" under EMSRole; FreezeAndSendToCGMSC (this API) saves to its own
+        /// "Uploads" folder. Look in all of them. Only file names are taken from the DB beyond the legacy root.
+        /// </summary>
+        private List<string> IndentLetterCandidates(string dbPath, string fileName)
+        {
+            var candidates = new List<string>();
+            void add(string root, string name)
+            {
+                if (string.IsNullOrWhiteSpace(name)) return;
+                var full = Path.GetFullPath(Path.Combine(root, name));
+                if (!candidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(full);
+            }
+
+            var roots = new[]
+            {
+                _indentUploadsRoot,
+                Path.Combine(_emsRoleRoot, "Uploads"),
+                Path.Combine(_contentRoot, "Uploads"),
+                Path.Combine(Directory.GetCurrentDirectory(), "Uploads"),
+            };
+
+            if (!string.IsNullOrWhiteSpace(dbPath))
+            {
+                var cleaned = dbPath.Replace('\\', '/').TrimStart('~').TrimStart('/');
+                var relative = Path.GetFullPath(Path.Combine(_emsRoleRoot, cleaned.Replace('/', Path.DirectorySeparatorChar)));
+                if (relative.StartsWith(_emsRoleRoot, StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(relative);
+                foreach (var root in roots) add(root, Path.GetFileName(cleaned));
+            }
+
+            if (!string.IsNullOrWhiteSpace(fileName))
+                foreach (var root in roots) add(root, Path.GetFileName(fileName));
+
+            return candidates;
         }
 
         [HttpGet("budget-heads")]
