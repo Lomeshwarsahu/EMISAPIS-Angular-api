@@ -211,46 +211,89 @@ ORDER BY a.indentdate DESC";
                 {
                     whuserid = " AND a.USER_ID = @UserId";
                 }
-
                 string query = $@"SELECT
-                    a.indentno AS description,
-                    a.indentid,
-                    a.location_id,
-                    a.directorate_id,
-                    a.financial_year_id,
-                    CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
-                    SUM(b.dirappqty) AS FINAL_QTY,
-                    COUNT(DISTINCT b.itemid) AS nosindentQTY,
-                    (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
-                    (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
-                    u.user_name,
-                    a.USER_ID,
-                    (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
-                    a.DispatchNo,
-                    a.DispatchDT
-                 FROM mas_indentfacility a
-                 LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
-                 INNER JOIN users u ON u.user_id = a.location_id
-                 WHERE 1 = 1
-                   AND a.directorate_id = 12
-                   AND a.status = 'C'
+    a.indentno AS description,
+    a.indentid,
+    a.location_id,
+    a.directorate_id,
+    a.financial_year_id,
+    CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
+    CONVERT(VARCHAR(10), a.entrydate, 103) AS Entrydate,
+    SUM(b.dirappqty) AS FINAL_QTY,
+    COUNT(DISTINCT b.itemid) AS nosindentQTY,
+    (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
+    (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
+    u.user_name,
+    a.USER_ID,
+    (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
+    a.DispatchNo,
+    a.DispatchDT
+FROM mas_indentfacility a
+LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
+INNER JOIN users u ON u.user_id = a.location_id
+WHERE 1 = 1
+  AND a.directorate_id = 12
+  AND a.status = 'C'
+  AND a.entrydate >= '20261217'
                    {whuserid}
                    {whyearid}
-                 GROUP BY
-                    a.indentid,
-                    a.USER_ID,
-                    u.user_name,
-                    a.DIRECTORATE_ID,
-                    a.FINANCIAL_YEAR_ID,
-                    a.STATUS,
-                    a.indentdate,
-                    a.indentno,
-                    a.path,
-                    a.location_id,
-                    a.Isapproved,
-                    a.DispatchNo,
-                    a.DispatchDT
-                 ORDER BY a.indentdate DESC";
+
+GROUP BY
+    a.indentid,
+    a.USER_ID,
+    u.user_name,
+    a.DIRECTORATE_ID,
+    a.FINANCIAL_YEAR_ID,
+    a.STATUS,
+    a.indentdate,
+    a.indentno,
+    a.path,
+    a.location_id,
+    a.Isapproved,
+    a.DispatchNo,
+    a.DispatchDT,
+    a.entrydate
+ORDER BY a.indentdate DESC";
+
+                //string query = $@"SELECT
+                //    a.indentno AS description,
+                //    a.indentid,
+                //    a.location_id,
+                //    a.directorate_id,
+                //    a.financial_year_id,
+                //    CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
+                //    SUM(b.dirappqty) AS FINAL_QTY,
+                //    COUNT(DISTINCT b.itemid) AS nosindentQTY,
+                //    (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
+                //    (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
+                //    u.user_name,
+                //    a.USER_ID,
+                //    (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
+                //    a.DispatchNo,
+                //    a.DispatchDT
+                // FROM mas_indentfacility a
+                // LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
+                // INNER JOIN users u ON u.user_id = a.location_id
+                // WHERE 1 = 1
+                //   AND a.directorate_id = 12
+                //   AND a.status = 'C'
+                //   {whuserid}
+                //   {whyearid}
+                // GROUP BY
+                //    a.indentid,
+                //    a.USER_ID,
+                //    u.user_name,
+                //    a.DIRECTORATE_ID,
+                //    a.FINANCIAL_YEAR_ID,
+                //    a.STATUS,
+                //    a.indentdate,
+                //    a.indentno,
+                //    a.path,
+                //    a.location_id,
+                //    a.Isapproved,
+                //    a.DispatchNo,
+                //    a.DispatchDT
+                // ORDER BY a.indentdate DESC";
 
                 using (SqlConnection conn = new SqlConnection(_connectionString))
                 {
@@ -280,6 +323,8 @@ ORDER BY a.indentdate DESC";
                                     DirectorateId = reader["directorate_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["directorate_id"]),
                                     FinancialYearId = reader["financial_year_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["financial_year_id"]),
                                     ConsolidatedDate = reader["CONSOLIDATED_DATE"] == DBNull.Value ? "" : reader["CONSOLIDATED_DATE"].ToString()!,
+                                    Entrydate = reader["Entrydate"] == DBNull.Value ? "" : reader["Entrydate"].ToString()!,
+                                    
                                     FinalQty = reader["FINAL_QTY"] == DBNull.Value ? 0 : Convert.ToDecimal(reader["FINAL_QTY"]),
                                     NosIndentQty = reader["nosindentQTY"] == DBNull.Value ? 0 : Convert.ToInt32(reader["nosindentQTY"]),
                                     EStatus = reader["EStatus"] == DBNull.Value ? "" : reader["EStatus"].ToString()!,

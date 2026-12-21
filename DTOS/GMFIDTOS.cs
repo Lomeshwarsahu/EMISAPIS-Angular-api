@@ -224,6 +224,7 @@ namespace EMISAPIS.DTOS
     {
         public int Bgid { get; set; }
         public int Budgetid { get; set; }
+        public int user_id { get; set; }
         public string UserName { get; set; } = string.Empty;
         public string FacName { get; set; } = string.Empty;
         public string BudgetName { get; set; } = string.Empty;
