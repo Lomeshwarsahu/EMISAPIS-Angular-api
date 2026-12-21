@@ -94,6 +94,40 @@ namespace EMISAPIS.DTOS
         public string FileName { get; set; } = string.Empty;
     }
 
+    /// <summary>Directorate of Medical Education → Item Master: add a DME item (masitems.DME_ITEM = 'Y').</summary>
+    public class ItemMasterAddRequest
+    {
+        public string ItemCode { get; set; } = string.Empty;
+        public string ItemName { get; set; } = string.Empty;
+        /// <summary>Item Type: mascategory.categoryId (Equipment / Reagent / Furniture).</summary>
+        public int CategoryId { get; set; }
+        /// <summary>Approx rate (masitems.estimated_cost).</summary>
+        public decimal? Price { get; set; }
+        /// <summary>Months (masitems.preventive_period); null → 0 as in legacy ItemsBME.</summary>
+        public int? PreventivePeriod { get; set; }
+        /// <summary>'t' = Yes, anything else = 'f' (legacy ItemsBME radio values).</summary>
+        public string? Warranty { get; set; }
+        public string? AMC { get; set; }
+        public string? PrevMaint { get; set; }
+        public string? Installation { get; set; }
+    }
+
+    public class ItemMasterOptionDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+    }
+
+    public class ItemMasterGridDto
+    {
+        public int ItemId { get; set; }
+        public string ItemCode { get; set; } = string.Empty;
+        public string ItemName { get; set; } = string.Empty;
+        public string ItemType { get; set; } = string.Empty;
+        public double? Rate { get; set; }
+        public bool HasSpecification { get; set; }
+    }
+
     public class ItemSpecDownloadDto
     {
         public string UploadFolderName { get; set; } = string.Empty;

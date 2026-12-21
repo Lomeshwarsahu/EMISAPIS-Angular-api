@@ -156,28 +156,34 @@ order by posu.PO_date desc";
                 await con.OpenAsync();
                 SqlDataReader dr = await cmd.ExecuteReaderAsync();
 
+                // NULL-tolerant: loading ALL suppliers surfaces rows with NULL numeric
+                // columns; strict Convert.* threw and 500'd the whole request (empty grid).
+                static int ToInt(object v) => v == DBNull.Value ? 0 : Convert.ToInt32(v);
+                static decimal ToDec(object v) => v == DBNull.Value ? 0 : Convert.ToDecimal(v);
+                static string ToStr(object v) => v == DBNull.Value ? "" : v.ToString();
+
                 while (await dr.ReadAsync())
                 {
                     list.Add(new PurchaseOrderGridDTO
                     {
-                        item_id = Convert.ToInt32(dr["item_id"]),
-                        PO_ID = Convert.ToInt32(dr["PO_ID"]),
-                        CODE = dr["CODE"].ToString(),
-                        ITEM_NAME = dr["ITEM_NAME"].ToString(),
-                        OUTWARD_NO = dr["OUTWARD_NO"].ToString(),
-                        po_date = dr["po_date"].ToString(),
-                        PO_NO = dr["PO_NO"].ToString(),
-                        quantity = Convert.ToInt32(dr["quantity"]),
-                        no_of_consignee = Convert.ToInt32(dr["no_of_consignee"]),
-                        basic_rate = Convert.ToDecimal(dr["basic_rate"]),
-                        percentage = Convert.ToDecimal(dr["percentage"]),
-                        single_unit_price = Convert.ToDecimal(dr["single_unit_price"]),
-                        totalPOvalue = Convert.ToDecimal(dr["totalPOvalue"]),
-                        tender_no = dr["tender_no"].ToString(),
-                        status = dr["status"].ToString(),
-                        SD = dr["SD"].ToString(),
-                        SubmissionStatus = dr["SubmissionStatus"].ToString(),
-                        name = dr["name"].ToString()
+                        item_id = ToInt(dr["item_id"]),
+                        PO_ID = ToInt(dr["PO_ID"]),
+                        CODE = ToStr(dr["CODE"]),
+                        ITEM_NAME = ToStr(dr["ITEM_NAME"]),
+                        OUTWARD_NO = ToStr(dr["OUTWARD_NO"]),
+                        po_date = ToStr(dr["po_date"]),
+                        PO_NO = ToStr(dr["PO_NO"]),
+                        quantity = ToInt(dr["quantity"]),
+                        no_of_consignee = ToInt(dr["no_of_consignee"]),
+                        basic_rate = ToDec(dr["basic_rate"]),
+                        percentage = ToDec(dr["percentage"]),
+                        single_unit_price = ToDec(dr["single_unit_price"]),
+                        totalPOvalue = ToDec(dr["totalPOvalue"]),
+                        tender_no = ToStr(dr["tender_no"]),
+                        status = ToStr(dr["status"]),
+                        SD = ToStr(dr["SD"]),
+                        SubmissionStatus = ToStr(dr["SubmissionStatus"]),
+                        name = ToStr(dr["name"])
                     });
                 }
             }

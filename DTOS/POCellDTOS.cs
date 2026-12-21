@@ -43,6 +43,13 @@ public class SaveProgramRequestDto
         public string TenderId { get; set; } = "0";    // ddlTender.SelectedValue
         public string SupplierId { get; set; } = "";   // ddlSupplier.SelectedValue
         public string StatusId { get; set; } = "0";    // ddlStatus.SelectedValue
+        /// <summary>1-based page; 0 = legacy full list (plain array).</summary>
+        public int Page { get; set; } = 0;
+        public int PageSize { get; set; } = 50;
+        public string? Search { get; set; }
+        /// <summary>Grid column key (PoNo, PoDate, ...); unknown keys fall back to PO date.</summary>
+        public string? SortBy { get; set; }
+        public string? SortDir { get; set; }
     }
     public class PoDashboardResponseDto
     {
@@ -86,6 +93,7 @@ public class ContractItemReportDto
         public decimal Percentage { get; set; } // ci.percentage
         public string ItemCodeAsPerTender { get; set; } = string.Empty; // m.item_code_as_per_tender
         public string CoreItemName { get; set; } = string.Empty; // m.item_name
+        public int SupplierId { get; set; }
         public string SupplierName { get; set; } = string.Empty; // s.name
         public string EmailId { get; set; } = string.Empty; // s.email_id
         public string MobileNo { get; set; } = string.Empty; // s.mobile_no

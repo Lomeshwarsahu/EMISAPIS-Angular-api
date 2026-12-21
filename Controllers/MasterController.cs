@@ -89,7 +89,7 @@ namespace EMISAPIS.Controllers
                 list.Add(new DHSFacilityGridDto
                 {
                     FacilityTypeId = Convert.ToInt32(dr["facility_type_id"]),
-                    Authority = Convert.ToInt32(dr["authority"]),
+                    Authority = dr["authority"] == DBNull.Value ? 0 : Convert.ToInt32(dr["authority"]),
                     LocationId = Convert.ToInt32(dr["location_id"]),
                     LocationName = dr["location_name"]?.ToString() ?? string.Empty,
                     District = dr["District"]?.ToString() ?? string.Empty,
@@ -111,19 +111,30 @@ namespace EMISAPIS.Controllers
             using var conn = new SqlConnection(ConnStr());
             await conn.OpenAsync();
 
-            var getLocationSql = "SELECT location_name FROM maslocations WHERE location_id = @locId";
-            using var locCmd = new SqlCommand(getLocationSql, conn);
-            locCmd.Parameters.AddWithValue("@locId", req.LocationId);
-            var locationName = (await locCmd.ExecuteScalarAsync())?.ToString() ?? string.Empty;
+            using (var dupCmd = new SqlCommand(
+                "SELECT COUNT(*) FROM users WHERE LTRIM(RTRIM(e_mail_id)) = @email OR location_id = @locId", conn))
+            {
+                dupCmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
+                dupCmd.Parameters.AddWithValue("@locId", req.LocationId);
+                if (Convert.ToInt32(await dupCmd.ExecuteScalarAsync()) > 0)
+                    return BadRequest(new { message = "This Login ID already exists, or the location already has a User ID" });
+            }
 
-            var sql = @"INSERT INTO users (user_name, e_mail_id, password, passcommon, user_type, designation, location_id, pmis, hrms, ems)
-                        VALUES (@userName, @email, @password, @password, 'FU', 'Facility', @locId, 'F', 'F', 'T')";
+            // DME Facility is role 9 under authority 12. Other facilities retain the FU defaults.
+            var sql = @"INSERT INTO users (user_name, e_mail_id, password, passcommon, user_type, designation,
+                                           location_id, pmis, hrms, ems, authority, roleid)
+                        SELECT l.location_name, @email, @password, @password,
+                               CASE WHEN l.authority = 12 THEN 'DME' ELSE 'FU' END, 'Facility',
+                               l.location_id, 'F', 'F', 'T',
+                               CASE WHEN l.authority = 12 THEN 12 END,
+                               CASE WHEN l.authority = 12 THEN 9 END
+                        FROM maslocations l WHERE l.location_id = @locId AND l.location_name IS NOT NULL";
             using var cmd = new SqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("@userName", locationName);
-            cmd.Parameters.AddWithValue("@email", req.EmailId);
+            cmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
             cmd.Parameters.AddWithValue("@password", "salt{yls3DI1n}hash{uTr9CjqETs4TWI85p3sij5xg2Vo=}");
             cmd.Parameters.AddWithValue("@locId", req.LocationId);
-            await cmd.ExecuteNonQueryAsync();
+            if (await cmd.ExecuteNonQueryAsync() == 0)
+                return BadRequest(new { message = "Location not found" });
 
             return Ok(new { message = "Saved Successfully" });
         }
@@ -232,20 +243,36 @@ namespace EMISAPIS.Controllers
 
         #region Item Specification
 
+        /// <summary>
+        /// masitems differs between DBs: server/legacy EMS has maseqpcat + eqpcatid + CME_EEL,
+        /// older EMIS copies only mascategory + categoryId + iseel. Resolve once per request.
+        /// </summary>
+        private static async Task<(ReportSpecificationSchema Cat, string? EelColumn)> ResolveEelSchemaAsync(SqlConnection conn)
+        {
+            var cat = await ReportSpecificationSchemaResolver.ResolveAsync(conn);
+            if (cat.HasCmeEelColumn) return (cat, "CME_EEL");
+            using var cmd = new SqlCommand("SELECT COL_LENGTH('dbo.masitems', 'iseel')", conn);
+            return (cat, await cmd.ExecuteScalarAsync() is DBNull or null ? null : "iseel");
+        }
+
         [HttpGet("eqp-categories")]
         public async Task<IActionResult> GetEqpCategories()
         {
             var list = new List<EqpCategoryDto>();
             using var conn = new SqlConnection(ConnStr());
             await conn.OpenAsync();
-            using var cmd = new SqlCommand("SELECT eqpcatid, eqpcatname FROM maseqpcat ORDER BY eqpcatname", conn);
+            var (cat, _) = await ResolveEelSchemaAsync(conn);
+            if (!cat.HasCategoryTable) return Ok(list);
+
+            using var cmd = new SqlCommand(
+                $"SELECT {cat.CategoryIdColumn} AS id, {cat.CategoryNameColumn} AS name FROM dbo.{cat.CategoryTable} ORDER BY {cat.CategoryNameColumn}", conn);
             using var dr = await cmd.ExecuteReaderAsync();
             while (await dr.ReadAsync())
             {
                 list.Add(new EqpCategoryDto
                 {
-                    Eqpcatid = Convert.ToInt32(dr["eqpcatid"]),
-                    Eqpcatname = dr["eqpcatname"]?.ToString() ?? string.Empty
+                    Eqpcatid = Convert.ToInt32(dr["id"]),
+                    Eqpcatname = dr["name"]?.ToString()?.Trim() ?? string.Empty
                 });
             }
             return Ok(list);
@@ -257,20 +284,27 @@ namespace EMISAPIS.Controllers
             var list = new List<ItemSpecGridDto>();
             using var conn = new SqlConnection(ConnStr());
             await conn.OpenAsync();
+            var (cat, eelCol) = await ResolveEelSchemaAsync(conn);
+            if (!cat.HasCategoryTable) return Ok(list);
 
-            var sql = @"SELECT DISTINCT m.item_id, m.item_code_as_per_tender, m.item_name, c.eqpcatname,
-                        CASE WHEN mu.item_id IS NOT NULL THEN 1 ELSE 0 END as HasFile,
-                        ISNULL(mu.FILE_NAME, '') as FileName
+            var eelFilter = eelCol == null ? "1 = 1" : $"ISNULL(m.{eelCol}, 'N') = 'Y'";
+            var uploadSelect = cat.HasUploadTable
+                ? "CASE WHEN mu.item_id IS NOT NULL THEN 1 ELSE 0 END as HasFile, ISNULL(mu.FILE_NAME, '') as FileName"
+                : "0 as HasFile, '' as FileName";
+            var uploadJoin = cat.HasUploadTable ? "LEFT OUTER JOIN masitems_upload mu ON mu.item_id = m.item_id" : "";
+
+            var sql = $@"SELECT DISTINCT m.item_id, m.item_code_as_per_tender, m.item_name, c.{cat.CategoryNameColumn} AS eqpcatname,
+                        {uploadSelect}
                         FROM masitems m
-                        INNER JOIN maseqpcat c ON m.eqpcatid = c.eqpcatid
-                        LEFT OUTER JOIN masitems_upload mu ON mu.item_id = m.item_id
-                        WHERE m.CME_EEL = 'Y'";
+                        INNER JOIN dbo.{cat.CategoryTable} c ON m.{cat.ItemCategoryFkColumn} = c.{cat.CategoryIdColumn}
+                        {uploadJoin}
+                        WHERE {eelFilter}";
 
             if (categoryId.HasValue && categoryId > 0)
-                sql += " AND m.eqpcatid = @catId";
+                sql += $" AND m.{cat.ItemCategoryFkColumn} = @catId";
 
             if (!string.IsNullOrWhiteSpace(search))
-                sql += " AND (m.item_name LIKE @search OR c.eqpcatname LIKE @search OR m.item_code_as_per_tender LIKE @search)";
+                sql += $" AND (m.item_name LIKE @search OR c.{cat.CategoryNameColumn} LIKE @search OR m.item_code_as_per_tender LIKE @search)";
 
             sql += " ORDER BY m.item_code_as_per_tender";
 
@@ -365,6 +399,135 @@ namespace EMISAPIS.Controllers
 
         #endregion
 
+        #region Item Master (Directorate of Medical Education)
+
+        private const string DmeItemMissing =
+            "masitems.DME_ITEM column is missing. Run documentation/dme-ems-migration/sql/masitems-dme-item-column.sql.";
+
+        /// <summary>Items of this page are flagged masitems.DME_ITEM = 'Y' (added by sql/masitems-dme-item-column.sql).</summary>
+        private static async Task<bool> HasDmeItemColumnAsync(SqlConnection conn)
+        {
+            using var cmd = new SqlCommand("SELECT COL_LENGTH('dbo.masitems', 'DME_ITEM')", conn);
+            return await cmd.ExecuteScalarAsync() is not (null or DBNull);
+        }
+
+        /// <summary>Only the Directorate of Medical Education login (masrole 4 'DME'); roleid 9 'DME Facility' is refused.</summary>
+        private async Task<bool> IsDirectorateAsync(SqlConnection conn)
+        {
+            using var cmd = new SqlCommand("SELECT COUNT(1) FROM users WHERE user_name = @user AND roleid = 4", conn);
+            cmd.Parameters.AddWithValue("@user", User.Identity?.Name ?? string.Empty);
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+        }
+
+        /// <summary>Item Types for the dropdowns: mascategory (Equipment / Reagent / Furniture).</summary>
+        [HttpGet("item-master-types")]
+        public async Task<IActionResult> GetItemMasterTypes()
+        {
+            var list = new List<ItemMasterOptionDto>();
+            using var conn = new SqlConnection(ConnStr());
+            await conn.OpenAsync();
+            using var cmd = new SqlCommand("SELECT categoryId, categoryName FROM mascategory ORDER BY categoryId", conn);
+            using var dr = await cmd.ExecuteReaderAsync();
+            while (await dr.ReadAsync())
+                list.Add(new ItemMasterOptionDto { Id = Convert.ToInt32(dr[0]), Name = dr[1]?.ToString()?.Trim() ?? string.Empty });
+            return Ok(list);
+        }
+
+        /// <summary>Items with DME_ITEM = 'Y' only, kept separate from the rest of masitems.</summary>
+        [HttpGet("item-master-grid")]
+        public async Task<IActionResult> GetItemMasterGrid([FromQuery] int? itemType, [FromQuery] string? search)
+        {
+            using var conn = new SqlConnection(ConnStr());
+            await conn.OpenAsync();
+            if (!await HasDmeItemColumnAsync(conn))
+                return StatusCode(500, new { message = DmeItemMissing });
+
+            var sql = @"SELECT m.item_id, m.item_code_as_per_tender, m.item_name, ISNULL(c.categoryName, '') AS item_type, m.estimated_cost,
+                        CASE WHEN EXISTS (SELECT 1 FROM masitems_upload u WHERE u.item_id = m.item_id) THEN 1 ELSE 0 END AS has_spec
+                        FROM masitems m
+                        LEFT JOIN mascategory c ON c.categoryId = m.categoryId
+                        WHERE m.DME_ITEM = 'Y'";
+            if (itemType > 0) sql += " AND m.categoryId = @type";
+            if (!string.IsNullOrWhiteSpace(search)) sql += " AND (m.item_name LIKE @search OR m.item_code_as_per_tender LIKE @search)";
+            sql += " ORDER BY m.item_code_as_per_tender";
+
+            using var cmd = new SqlCommand(sql, conn);
+            if (itemType > 0) cmd.Parameters.AddWithValue("@type", itemType.Value);
+            if (!string.IsNullOrWhiteSpace(search)) cmd.Parameters.AddWithValue("@search", $"%{search.Trim()}%");
+
+            var list = new List<ItemMasterGridDto>();
+            using var dr = await cmd.ExecuteReaderAsync();
+            while (await dr.ReadAsync())
+            {
+                list.Add(new ItemMasterGridDto
+                {
+                    ItemId = Convert.ToInt32(dr["item_id"]),
+                    ItemCode = dr["item_code_as_per_tender"]?.ToString() ?? string.Empty,
+                    ItemName = dr["item_name"]?.ToString() ?? string.Empty,
+                    ItemType = dr["item_type"]?.ToString()?.Trim() ?? string.Empty,
+                    Rate = dr["estimated_cost"] == DBNull.Value ? null : Convert.ToDouble(dr["estimated_cost"]),
+                    HasSpecification = Convert.ToInt32(dr["has_spec"]) == 1,
+                });
+            }
+            return Ok(list);
+        }
+
+        /// <summary>
+        /// Adds a DME item (DME_ITEM = 'Y') with the legacy ItemsBME.aspx equipment fields. Returns the new item_id so
+        /// the page can upload the specification PDF via item-spec-upload/{itemId} (→ masitems_upload).
+        /// </summary>
+        [HttpPost("item-master-add")]
+        public async Task<IActionResult> AddItemMasterItem([FromBody] ItemMasterAddRequest req)
+        {
+            var code = req.ItemCode?.Trim() ?? string.Empty;
+            var name = req.ItemName?.Trim() ?? string.Empty;
+            if (code.Length == 0 || name.Length == 0 || req.CategoryId <= 0)
+                return BadRequest(new { message = "Item Code, Item Name and Item Type are required." });
+            if (req.Price < 0 || req.PreventivePeriod < 0)
+                return BadRequest(new { message = "Rate and Preventive Period cannot be negative." });
+
+            using var conn = new SqlConnection(ConnStr());
+            await conn.OpenAsync();
+            if (!await IsDirectorateAsync(conn))
+                return StatusCode(403, new { message = "Only Directorate of Medical Education can add items." });
+            if (!await HasDmeItemColumnAsync(conn))
+                return StatusCode(500, new { message = DmeItemMissing });
+
+            using (var chk = new SqlCommand("SELECT COUNT(1) FROM masitems WHERE item_code_as_per_tender = @code", conn))
+            {
+                chk.Parameters.AddWithValue("@code", code);
+                if (Convert.ToInt32(await chk.ExecuteScalarAsync()) > 0)
+                    return Conflict(new { message = $"Item Code {code} already exists." });
+            }
+
+            // parent_item_id = 1 as in legacy ItemsBME inserts. The SELECT returns no row for an unknown
+            // Item Type, so nothing is inserted and SCOPE_IDENTITY() is NULL.
+            const string sql = @"INSERT INTO masitems (item_name, item_code_as_per_tender, parent_item_id, estimated_cost, preventive_period,
+                                     amc, warrenty, installation, preventive_maintanence, categoryId, DME_ITEM)
+                                 SELECT @name, @code, 1, @price, @period, @amc, @warranty, @installation, @pm, c.categoryId, 'Y'
+                                 FROM mascategory c WHERE c.categoryId = @type;
+                                 SELECT CAST(SCOPE_IDENTITY() AS int);";
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@name", name);
+            cmd.Parameters.AddWithValue("@code", code);
+            cmd.Parameters.AddWithValue("@type", req.CategoryId);
+            cmd.Parameters.AddWithValue("@price", req.Price.HasValue ? req.Price.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("@period", req.PreventivePeriod ?? 0);
+            static string Flag(string? v) => v == "t" ? "t" : "f";
+            cmd.Parameters.AddWithValue("@amc", Flag(req.AMC));
+            cmd.Parameters.AddWithValue("@warranty", Flag(req.Warranty));
+            cmd.Parameters.AddWithValue("@installation", Flag(req.Installation));
+            cmd.Parameters.AddWithValue("@pm", Flag(req.PrevMaint));
+
+            var newId = await cmd.ExecuteScalarAsync();
+            if (newId == null || newId == DBNull.Value)
+                return BadRequest(new { message = "Invalid Item Type." });
+
+            return Ok(new { message = $"Item {code} added successfully.", itemId = Convert.ToInt32(newId) });
+        }
+
+        #endregion
+
         #region Medical Facility Users Locations (DME authority=12)
 
         [HttpGet("medical-college-users")]
@@ -430,7 +593,7 @@ namespace EMISAPIS.Controllers
                 list.Add(new MedFacilityGridDto
                 {
                     FacilityTypeId = Convert.ToInt32(dr["facility_type_id"]),
-                    Authority = Convert.ToInt32(dr["authority"]),
+                    Authority = dr["authority"] == DBNull.Value ? 0 : Convert.ToInt32(dr["authority"]),
                     LocationId = Convert.ToInt32(dr["location_id"]),
                     LocationName = dr["location_name"]?.ToString() ?? string.Empty,
                     District = dr["District"]?.ToString() ?? string.Empty,
@@ -469,7 +632,7 @@ namespace EMISAPIS.Controllers
             cmd.Parameters.AddWithValue("@addr3", req.Address3 ?? string.Empty);
             cmd.Parameters.AddWithValue("@mob", req.MobileNo);
             cmd.Parameters.AddWithValue("@contact", req.ContactPerson ?? string.Empty);
-            cmd.Parameters.AddWithValue("@email", req.EmailId);
+            cmd.Parameters.AddWithValue("@email", req.EmailId.Trim());
             await cmd.ExecuteNonQueryAsync();
 
             return Ok(new { message = "Saved Successfully" });
