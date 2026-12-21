@@ -1442,58 +1442,30 @@ namespace EMISAPIS.Controllers
     [FromQuery] int directorateId,
     [FromQuery] int userId)
         {
-            if (yearId <= 0 || directorateId <= 0 || userId <= 0)
-            {
-                return BadRequest(new { message = "Please provide valid Financial Year ID, Directorate ID, and User ID parameters." });
-            }
-
             var reportList = new List<ApprovedFacilityIndentReportDto>();
             string connString = _config.GetConnectionString("DefaultConnection");
+           
             string sql = @"
-            SELECT
-                a.indentno AS description,
-                a.indentid,
-                a.location_id,
-                a.directorate_id,
-                a.financial_year_id,
-                CONVERT(VARCHAR(10), a.indentdate, 103) AS CONSOLIDATED_DATE,
-                SUM(b.dirappqty) AS FINAL_QTY,
-                COUNT(DISTINCT b.itemid) AS nosindentQTY,
-                (CASE WHEN a.STATUS = 'I' THEN 'Incomplete' WHEN a.STATUS = 'C' THEN 'Completed' ELSE '' END) AS EStatus,
-                (CASE WHEN a.path IS NULL THEN 'Not Uploaded' ELSE 'Uploaded' END) AS uploadStatus,
-                u.user_name,
-                a.USER_ID,
-                (CASE WHEN a.Isapproved = 'I' THEN 'Incomplete' WHEN a.Isapproved = 'Y' THEN 'Approved' ELSE '' END) AS Dirapproved,
-                a.DispatchNo,
-                a.DispatchDT,
-                a.cgmscapp
-            FROM mas_indentfacility a
-            LEFT OUTER JOIN mas_item_indent b ON b.indentid = a.indentid
-            -- LEFT OUTER JOIN indent_consolidation ic ON ic.indentfacid = a.indentid
-            INNER JOIN maslocations l ON l.location_id = a.location_id
-            INNER JOIN users u ON u.location_id = l.location_id
-            WHERE 1 = 1
-              AND a.Isapproved = 'Y' -- AND a.cgmscapp IS NULL
-              AND a.status = 'C'
-              AND a.directorate_id = @DirectorateId
-              AND a.USER_ID = @USER_ID
+select a.indentno as description , A.indentid,A.location_id,A.directorate_id,A.financial_year_id,
+
+CONVERT(VARCHAR(10),A.indentdate,103) AS CONSOLIDATED_DATE,SUM(B.dirappqty) AS FINAL_QTY,count(distinct b.itemid) nosindentQTY 
+,(case when A.STATUS='I' then 'Incomplete' when A.STATUS='C' then 'Completed' else '' end ) EStatus,
+ (case when path is null then 'Not Uploaded' else 'Uploaded' end)  as uploadStatus,u.user_name,
+A.USER_ID , (case when a.Isapproved ='I' then 'Incomplete' when a.Isapproved ='Y' then 'Approved' else 'Approval pending from CME' end ) Dirapproved,
+a.DispatchNo,a.DispatchDT
+from mas_indentfacility a
+left outer join mas_item_indent b on b.indentid = a.indentid
+inner join users u on u.user_id = a.location_id
+WHERE 1=1 
+--and a.directorate_id=12 
+and b.facilityentrydt > = '17-dec-2026'   --AND A.Isapproved = 'Y'
+and a.status = 'C' 
+ AND a.directorate_id = @DirectorateId
+             AND a.USER_ID = @USER_ID
               AND a.financial_year_id = @YearId
-            GROUP BY
-                a.indentid,
-                a.USER_ID,
-                u.user_name,
-                a.DIRECTORATE_ID,
-                a.FINANCIAL_YEAR_ID,
-                a.STATUS,
-                a.indentdate,
-                a.indentno,
-                a.path,
-                a.location_id,
-                a.Isapproved,
-                a.DispatchNo,
-                a.DispatchDT,
-                a.cgmscapp
-            ORDER BY a.indentdate DESC";
+GROUP BY A.indentid,A.USER_ID,u.user_name,A.DIRECTORATE_ID,A.FINANCIAL_YEAR_ID,A.STATUS,A.indentdate,A.indentno,path,a.location_id,a.Isapproved,
+a.DispatchNo,a.DispatchDT
+ORDER BY A.indentdate desc";
 
             try
             {
