@@ -1,5 +1,6 @@
 using EMISAPIS.DTOS;
 using EMISAPIS.DTOS.EMISAPIS.DTOS;
+using EMISAPIS.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.Data.SqlClient;
@@ -1590,8 +1591,8 @@ where 1=1 order by b.BUDGETNAME";
         //}
 
 
-        [HttpGet("GetFundReceiptsGridSummary/{directorateId}/{id}")]
-        public async Task<IActionResult> GetFundReceiptsGridSummary(int directorateId, int id, [FromQuery] int mhid = 0)
+        [HttpGet("GetFundReceiptsGridSummary/{directorateId}/{id}/{user_id}")]
+        public async Task<IActionResult> GetFundReceiptsGridSummary(int directorateId, int id, int user_id, [FromQuery] int mhid = 0)
         {
             var list = new List<FundReceiptGridDto>();
             string connString = _config.GetConnectionString("DefaultConnection");
@@ -1600,6 +1601,7 @@ where 1=1 order by b.BUDGETNAME";
 SELECT 
     d.facility_aut_name AS user_name, 
     ISNULL(facName, '-') AS facName, 
+    ISNULL(f.user_id, 0) AS user_id,
     ISNULL(b.BUDGETNAME, 'N/A') AS BUDGETNAME, 
     CONVERT(VARCHAR, mbd.receiveddate, 105) AS recdate, 
     CAST(mbd.amount AS BIGINT) AS amount,
@@ -1652,6 +1654,9 @@ WHERE 1=1";
             if (mhid > 0)
                 query += " AND mbd.MHID = @Mhid";
 
+            if (user_id > 0)
+                query += " AND f.user_id = @UserId"; // Leading space add kar diya
+
             query += " ORDER BY mbd.receiveddate DESC";
 
             using (SqlConnection conn = new SqlConnection(connString))
@@ -1667,6 +1672,9 @@ WHERE 1=1";
                     if (mhid > 0)
                         cmd.Parameters.AddWithValue("@Mhid", mhid);
 
+                    if (user_id > 0)
+                        cmd.Parameters.AddWithValue("@UserId", user_id);
+
                     await conn.OpenAsync();
 
                     using (SqlDataReader dr = await cmd.ExecuteReaderAsync())
@@ -1677,6 +1685,7 @@ WHERE 1=1";
                             {
                                 Bgid = dr["bgid"] == DBNull.Value ? 0 : Convert.ToInt32(dr["bgid"]),
                                 Budgetid = dr["BUDGETID"] == DBNull.Value ? 0 : Convert.ToInt32(dr["BUDGETID"]),
+                                user_id = dr["user_id"] == DBNull.Value ? 0 : Convert.ToInt32(dr["user_id"]),
                                 UserName = dr["user_name"] == DBNull.Value ? "" : dr["user_name"].ToString(),
                                 FacName = dr["facName"] == DBNull.Value ? "-" : dr["facName"].ToString(),
                                 BudgetName = dr["BUDGETNAME"] == DBNull.Value ? "" : dr["BUDGETNAME"].ToString(),
@@ -1704,7 +1713,6 @@ WHERE 1=1";
 
             return Ok(list);
         }
-
         //        // C. COMPREHENSIVE FUNDS MASTER ARCHIVE GRID LOADER (Emulating: fillgrid)
         //        [HttpGet("GetFundReceiptsGridSummary/{directorateId}")]
         //        public async Task<IActionResult> GetFundReceiptsGridSummary(int directorateId)

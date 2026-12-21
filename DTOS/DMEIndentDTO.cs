@@ -214,6 +214,8 @@ namespace EMISAPIS.DTOS
         public int DirectorateId { get; set; }
         public int FinancialYearId { get; set; }
         public string ConsolidatedDate { get; set; } = string.Empty;
+        public string Entrydate { get; set; } = string.Empty;
+        
         public decimal FinalQty { get; set; }
         public int NosIndentQty { get; set; }
         public string EStatus { get; set; } = string.Empty;
