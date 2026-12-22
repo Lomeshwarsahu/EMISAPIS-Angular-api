@@ -568,6 +568,10 @@ namespace EMISAPIS.Controllers
                    s.email_id, 
                    s.mobile_no, 
                    ci.is_extended, 
+                   ci.contract_item_id,
+                   ci.model,
+                   ci.make,
+                   CASE WHEN ci.domestic_imported = 'I' THEN 'Importer' ELSE 'Domestic' END AS supplycat,
                    CASE 
                        WHEN ci.is_extended = 'Y' THEN DATEADD(DAY, 1, ci.contract_new_end_date) 
                        ELSE DATEADD(DAY, 1, a.contract_end_date) 
@@ -614,6 +618,10 @@ namespace EMISAPIS.Controllers
                                     EmailId = dr["email_id"]?.ToString() ?? string.Empty,
                                     MobileNo = dr["mobile_no"]?.ToString() ?? string.Empty,
                                     IsExtended = dr["is_extended"]?.ToString() ?? string.Empty,
+                                    ContractItemId = dr["contract_item_id"] != DBNull.Value ? Convert.ToInt32(dr["contract_item_id"]) : 0,
+                                    Model = dr["model"]?.ToString() ?? string.Empty,
+                                    Make = dr["make"]?.ToString() ?? string.Empty,
+                                    SupplyType = dr["supplycat"]?.ToString() ?? string.Empty,
                                     NextDayAfterExpiry = dr["next_day_after_expiry"] != DBNull.Value ? Convert.ToDateTime(dr["next_day_after_expiry"]) : null
                                 });
                             }
