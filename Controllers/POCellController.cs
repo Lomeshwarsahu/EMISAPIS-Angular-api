@@ -1966,7 +1966,8 @@ ORDER BY a.indentdate DESC";
         public async Task<IActionResult> GetConsolidationReport([FromQuery] int yearId, [FromQuery] int directorateId,int USER_ID)
         {
             // Fail-safe basic validation check boundary filters
-            if (yearId <= 0 || directorateId <= 0)
+            // directorateId 0 = all directorates (page opens on current year without a directorate)
+            if (yearId <= 0 || directorateId < 0)
             {
                 return BadRequest(new { message = "Please provide valid Financial Year ID and Directorate ID parameters." });
             }
@@ -1994,7 +1995,7 @@ ORDER BY a.indentdate DESC";
                    A.CreatedOn
             FROM INDENT_CONSOLIDATION A 
             LEFT OUTER JOIN INDENT_CONS_ITEMS B ON (B.INDENT_CONSOLIDATED_ID = A.INDENT_CONSOLIDATION_ID)			
-            WHERE A.financial_year_id = @YearId AND A.directorate_id = @DirectorateId
+            WHERE A.financial_year_id = @YearId AND (@DirectorateId = 0 OR A.directorate_id = @DirectorateId)
             GROUP BY A.INDENT_CONSOLIDATION_ID, A.USER_ID, A.DIRECTORATE_ID, A.FINANCIAL_YEAR_ID, 
                      A.STATUS, A.CONSOLIDATED_DATE, A.indent_con_no, A.CreatedOn, A.description
             ORDER BY A.CreatedOn DESC";

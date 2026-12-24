@@ -385,6 +385,105 @@ order by dbo.GetTenderNo(m.item_id) desc";
 
 
 
+        // Add New Items grid, server-side paging: one page per call instead of the whole item master.
+        // search matches item code / name / tender no / category; sortBy is whitelisted below.
+        // Same columns and RC rule as GetEquipmentIte. Default order: tender no desc (as before).
+        [HttpGet("GetEquipmentItePaged")]
+        public async Task<IActionResult> GetEquipmentItePaged(
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 25,
+            [FromQuery] string? search = null,
+            [FromQuery] string? sortBy = null,
+            [FromQuery] string? sortDir = null)
+        {
+            if (page < 1) page = 1;
+            if (pageSize < 1) pageSize = 25;
+            if (pageSize > 500) pageSize = 500;
+
+            var sortColumns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["ItemCodeAsPerTender"] = "item_code_as_per_tender",
+                ["ItemName"] = "item_name",
+                ["RCValid"] = "RCValid",
+                ["EstimatedCost"] = "estimated_cost",
+                ["AMC"] = "amc",
+                ["PmMonth"] = "pm_MONTH",
+                ["TenderNo"] = "tender_no",
+                ["Category"] = "category",
+            };
+            string orderCol = sortBy != null && sortColumns.TryGetValue(sortBy, out var col) ? col : "tender_no";
+            string orderDir = string.Equals(sortDir, "asc", StringComparison.OrdinalIgnoreCase) ? "ASC" : "DESC";
+            if (sortBy == null || !sortColumns.ContainsKey(sortBy)) orderDir = "DESC";
+
+            string term = (search ?? "").Trim();
+
+            string query = @"
+;WITH base AS (
+    select rc.contract_item_id, item_name, m.item_id, item_code_as_per_tender,
+        case when rc.basic_rate is null then m.estimated_cost else rc.basic_rate end as estimated_cost,
+        case when amc = 't' then 'Yes' else 'No' end amc,
+        case when preventive_maintanence = 't' then 'Yes' else 'No' end PM,
+        preventive_period pm_MONTH,
+        case when rc.basic_rate is not null then 'Yes' else 'No' end as RCValid,
+        rc.basic_rate, rc.percentage,
+        dbo.GetTenderNo(m.item_id) as tender_no,
+        case when m.categoryid = 2 then 'Reagent' else 'Equipment' end as category,
+        m.categoryid
+    from masitems m
+    left outer join (
+        select ci.contract_item_id, ci.item_id, ci.basic_rate, ci.percentage from contract_items ci
+        inner join award_of_contract ac on ac.award_of_contract_id = ci.award_of_contract_id
+        where GETDATE() between ac.contract_date and ac.contract_end_date
+    ) rc on rc.item_id = m.item_id
+)
+select *, COUNT(*) OVER () as total_count
+from base
+where (@Search = '' or item_code_as_per_tender like @Like or item_name like @Like or tender_no like @Like or category like @Like)
+order by " + orderCol + " " + orderDir + @", item_id " + orderDir + @"
+offset @Skip rows fetch next @Take rows only";
+
+            var list = new List<EquipmentItemDTO>();
+            int total = 0;
+
+            using (SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection")))
+            using (SqlCommand cmd = new SqlCommand(query, conn))
+            {
+                cmd.Parameters.AddWithValue("@Search", term);
+                cmd.Parameters.AddWithValue("@Like", "%" + term + "%");
+                cmd.Parameters.AddWithValue("@Skip", (page - 1) * pageSize);
+                cmd.Parameters.AddWithValue("@Take", pageSize);
+
+                await conn.OpenAsync();
+                using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        total = Convert.ToInt32(reader["total_count"]);
+                        list.Add(new EquipmentItemDTO
+                        {
+                            ContractItemId = reader["contract_item_id"] == DBNull.Value ? (int?)null : Convert.ToInt32(reader["contract_item_id"]),
+                            ItemName = reader["item_name"] == DBNull.Value ? null : reader["item_name"].ToString(),
+                            ItemId = reader["item_id"] == DBNull.Value ? 0 : Convert.ToInt32(reader["item_id"]),
+                            ItemCodeAsPerTender = reader["item_code_as_per_tender"] == DBNull.Value ? null : reader["item_code_as_per_tender"].ToString(),
+                            EstimatedCost = reader["estimated_cost"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(reader["estimated_cost"]),
+                            AMC = reader["amc"] == DBNull.Value ? null : reader["amc"].ToString(),
+                            PM = reader["PM"] == DBNull.Value ? null : reader["PM"].ToString(),
+                            PmMonth = reader["pm_MONTH"] == DBNull.Value ? null : reader["pm_MONTH"].ToString(),
+                            RCValid = reader["RCValid"] == DBNull.Value ? null : reader["RCValid"].ToString(),
+                            BasicRate = reader["basic_rate"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(reader["basic_rate"]),
+                            Percentage = reader["percentage"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(reader["percentage"]),
+                            TenderNo = reader["tender_no"] == DBNull.Value ? null : reader["tender_no"].ToString(),
+                            Category = reader["category"] == DBNull.Value ? null : reader["category"].ToString(),
+                            CategoryId = reader["categoryid"] == DBNull.Value ? (int?)null : Convert.ToInt32(reader["categoryid"])
+                        });
+                    }
+                }
+            }
+
+            // A page past the end returns no rows; total is still reported by the next valid page.
+            return Ok(new { Total = total, Page = page, PageSize = pageSize, Items = list });
+        }
+
         [HttpPost("CreateEquipment")]
         public async Task<IActionResult> CreateEquipment([FromBody] EquipmentCreateDTO dto)
         {
@@ -1821,7 +1920,12 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             bool isSearch = !string.IsNullOrEmpty(searchBy) && search != "";
             if (isSearch)
             {
-                if (searchBy == "T")
+                if (searchBy == "A")
+                {
+                    // Auto search (one box, no Search By choice): tender no OR any tendered item's code / name
+                    query += " AND (A.TENDER_NO like @Search OR exists (select 1 from tender_items ti inner join masitems m on m.item_id = ti.item_id where ti.tender_id = A.tender_id and (m.item_code_as_per_tender like @Search or m.item_name like @Search)))";
+                }
+                else if (searchBy == "T")
                 {
                     query += " AND A.TENDER_NO like @Search";
                 }
@@ -5325,7 +5429,8 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
         public async Task<IActionResult> GetIndentConsolidationList(int directorateId, int userId, int financialYearId)
         {
             // Basic Request Constraints Rules Checks
-            if (directorateId <= 0 || userId <= 0 || financialYearId <= 0)
+            // userId 0 = all DME institutes (legacy ddldmeinstitue "Select" = no user filter)
+            if (directorateId <= 0 || userId < 0 || financialYearId <= 0)
             {
                 return BadRequest(new { message = "Invalid lookup filter criteria IDs provided." });
             }
@@ -5347,7 +5452,7 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
         FROM INDENT_CONSOLIDATION A 
         LEFT OUTER JOIN INDENT_CONS_ITEMS B ON (B.INDENT_CONSOLIDATED_ID = A.INDENT_CONSOLIDATION_ID)
         INNER JOIN users U ON U.user_id = A.user_id		
-        WHERE A.directorate_id = @DirectorateId AND A.USER_ID = @UserId AND A.financial_year_id = @FinYearId
+        WHERE A.directorate_id = @DirectorateId AND (@UserId = 0 OR A.USER_ID = @UserId) AND A.financial_year_id = @FinYearId
         GROUP BY A.INDENT_CONSOLIDATION_ID, A.USER_ID, U.user_name, A.DIRECTORATE_ID, A.FINANCIAL_YEAR_ID, 
                  A.STATUS, A.CONSOLIDATED_DATE, A.indent_con_no, A.path, A.description
         ORDER BY A.CONSOLIDATED_DATE DESC";
