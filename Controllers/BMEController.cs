@@ -3816,8 +3816,18 @@ where 1=1 and t.tender_id = @Tid";
             public async Task<IActionResult> SaveTender([FromBody] TenderSaveRequest11 request)
             {
                 // 1. Validations (Exactly as your logic)
-                if (string.IsNullOrEmpty(request.TenderNo))
+                if (string.IsNullOrWhiteSpace(request.TenderNo))
                     return BadRequest(new { message = "Enter Tender Number" });
+
+                // Same check as the form: GeM bid no (GEM/2026/B/7412059) or ref no (255(R1)/EQP/CGMSC/2026-27,Dt:05/08/2026), no spaces
+                // Spaces are removed, not rejected: "GEM/2026 /B/1" is saved as "GEM/2026/B/1"
+                request.TenderNo = System.Text.RegularExpressions.Regex.Replace(request.TenderNo, @"\s+", "");
+                if (request.TenderNo.Length > 150 || !System.Text.RegularExpressions.Regex.IsMatch(request.TenderNo, @"^(?=.*[A-Za-z0-9])[A-Za-z0-9/().,:_&#-]+$"))
+                    return BadRequest(new { message = "Tender Number can have letters, numbers and / ( ) - . , : _ & # only" });
+
+                // Direct Purchase applies only to a GeM tender
+                if (!request.IsGemTender)
+                    request.IsDirectPurchase = false;
 
                 if (IsTenderExisted1(request.TenderNo))
                     return BadRequest(new { message = "Tender has been Already Added" });
@@ -3831,7 +3841,9 @@ where 1=1 and t.tender_id = @Tid";
                 if (string.IsNullOrEmpty(request.TenderDate))
                     return BadRequest(new { message = "Enter Tender Date" });
 
-                if (!DateTime.TryParse(request.TenderDate, out DateTime tenderDate))
+                // The form sends yyyy-MM-dd (shown to the user as dd/mm/yyyy)
+                if (!DateTime.TryParseExact(request.TenderDate, new[] { "yyyy-MM-dd", "dd/MM/yyyy" },
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime tenderDate))
                     return BadRequest(new { message = "Enter Tender Date" });
 
                 // Legacy CheckYearBasedonTDate: tender date must fall inside the selected financial year
@@ -3858,8 +3870,8 @@ where 1=1 and t.tender_id = @Tid";
                             cmd.Parameters.AddWithValue("@IsGem", isGemTenderStr);
                             cmd.Parameters.AddWithValue("@IsDirect", request.IsDirectPurchase ? "Y" : "N");
 
-                            // Handle NULL for GemBidNo
-                            cmd.Parameters.AddWithValue("@GemNo", string.IsNullOrEmpty(request.GemBidNo) ? (object)DBNull.Value : request.GemBidNo.Trim());
+                            // Legacy: an empty Gem Bid No is saved as NULL
+                            cmd.Parameters.AddWithValue("@GemNo", string.IsNullOrWhiteSpace(request.GemBidNo) ? (object)DBNull.Value : request.GemBidNo.Trim());
                             cmd.Parameters.AddWithValue("@TVal", request.TenderValue);
 
                             await conn.OpenAsync();
@@ -5163,8 +5175,14 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
             if (request.TPriceId <= 0)
                 return BadRequest(new { message = "Invalid Tender Price ID." });
 
-            if (request.Cmc1 <= 0 || request.Cmc2 <= 0 || request.Cmc3 <= 0 || request.Cmc4 <= 0 || request.Cmc5 <= 0)
-                return BadRequest(new { message = "All CMC Years (1-5) are mandatory and must be greater than zero." });
+            // CMC 0 is allowed (never stored as NULL); a missing field is refused instead of binding to 0
+            string[] cmcKeys = { "Cmc1", "Cmc2", "Cmc3", "Cmc4", "Cmc5" };
+            if (cmcKeys.Any(k => string.IsNullOrWhiteSpace(Request.Form[k])))
+                return BadRequest(new { message = "All CMC Years (1-5) are mandatory (enter 0 if none)." });
+            if (request.Cmc1 < 0 || request.Cmc2 < 0 || request.Cmc3 < 0 || request.Cmc4 < 0 || request.Cmc5 < 0)
+                return BadRequest(new { message = "CMC Year values cannot be negative." });
+            if (request.NegoPrice <= 0)
+                return BadRequest(new { message = "Enter Negotiation Price." });
 
             // 2. File Format Validations (.pdf only)
             if (request.FileUploadReagent != null && Path.GetExtension(request.FileUploadReagent.FileName).ToLower() != ".pdf")

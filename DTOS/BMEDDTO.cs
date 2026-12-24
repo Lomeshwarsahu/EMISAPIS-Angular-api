@@ -746,7 +746,7 @@ namespace EMISAPIS.DTOS
         public string FinancialYearId { get; set; }
         public bool IsGemTender { get; set; }
         public bool IsDirectPurchase { get; set; }
-        public string GemBidNo { get; set; }
+        public string? GemBidNo { get; set; } // Optional, as in legacy tender_details_1.aspx: null/blank is saved as NULL in TENDERS.eProcID
         public decimal TenderValue { get; set; } // In crore (the form converts lakh to crore)
     }
 
