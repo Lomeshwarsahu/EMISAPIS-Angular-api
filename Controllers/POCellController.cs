@@ -568,6 +568,10 @@ namespace EMISAPIS.Controllers
                    s.email_id, 
                    s.mobile_no, 
                    ci.is_extended, 
+                   ci.contract_item_id,
+                   ci.model,
+                   ci.make,
+                   CASE WHEN ci.domestic_imported = 'I' THEN 'Importer' ELSE 'Domestic' END AS supplycat,
                    CASE 
                        WHEN ci.is_extended = 'Y' THEN DATEADD(DAY, 1, ci.contract_new_end_date) 
                        ELSE DATEADD(DAY, 1, a.contract_end_date) 
@@ -614,6 +618,10 @@ namespace EMISAPIS.Controllers
                                     EmailId = dr["email_id"]?.ToString() ?? string.Empty,
                                     MobileNo = dr["mobile_no"]?.ToString() ?? string.Empty,
                                     IsExtended = dr["is_extended"]?.ToString() ?? string.Empty,
+                                    ContractItemId = dr["contract_item_id"] != DBNull.Value ? Convert.ToInt32(dr["contract_item_id"]) : 0,
+                                    Model = dr["model"]?.ToString() ?? string.Empty,
+                                    Make = dr["make"]?.ToString() ?? string.Empty,
+                                    SupplyType = dr["supplycat"]?.ToString() ?? string.Empty,
                                     NextDayAfterExpiry = dr["next_day_after_expiry"] != DBNull.Value ? Convert.ToDateTime(dr["next_day_after_expiry"]) : null
                                 });
                             }
@@ -1958,7 +1966,8 @@ ORDER BY a.indentdate DESC";
         public async Task<IActionResult> GetConsolidationReport([FromQuery] int yearId, [FromQuery] int directorateId,int USER_ID)
         {
             // Fail-safe basic validation check boundary filters
-            if (yearId <= 0 || directorateId <= 0)
+            // directorateId 0 = all directorates (page opens on current year without a directorate)
+            if (yearId <= 0 || directorateId < 0)
             {
                 return BadRequest(new { message = "Please provide valid Financial Year ID and Directorate ID parameters." });
             }
@@ -1986,7 +1995,7 @@ ORDER BY a.indentdate DESC";
                    A.CreatedOn
             FROM INDENT_CONSOLIDATION A 
             LEFT OUTER JOIN INDENT_CONS_ITEMS B ON (B.INDENT_CONSOLIDATED_ID = A.INDENT_CONSOLIDATION_ID)			
-            WHERE A.financial_year_id = @YearId AND A.directorate_id = @DirectorateId
+            WHERE A.financial_year_id = @YearId AND (@DirectorateId = 0 OR A.directorate_id = @DirectorateId)
             GROUP BY A.INDENT_CONSOLIDATION_ID, A.USER_ID, A.DIRECTORATE_ID, A.FINANCIAL_YEAR_ID, 
                      A.STATUS, A.CONSOLIDATED_DATE, A.indent_con_no, A.CreatedOn, A.description
             ORDER BY A.CreatedOn DESC";

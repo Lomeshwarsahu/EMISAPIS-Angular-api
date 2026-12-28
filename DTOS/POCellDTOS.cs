@@ -98,6 +98,10 @@ public class ContractItemReportDto
         public string EmailId { get; set; } = string.Empty; // s.email_id
         public string MobileNo { get; set; } = string.Empty; // s.mobile_no
         public string IsExtended { get; set; } = string.Empty; // ci.is_extended
+        public int ContractItemId { get; set; } // ci.contract_item_id (unique row key)
+        public string Model { get; set; } = string.Empty; // ci.model
+        public string Make { get; set; } = string.Empty; // ci.make
+        public string SupplyType { get; set; } = string.Empty; // Domestic / Importer (ci.domestic_imported)
         public DateTime? NextDayAfterExpiry { get; set; } // Calculated Expiry Date token
     }
   

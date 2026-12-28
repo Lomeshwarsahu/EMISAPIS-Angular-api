@@ -47,6 +47,28 @@ namespace EMISAPIS.Controllers
             return Ok(years);
         }
 
+        // Current financial year (legacy Cyearid(): getdate() between from_date and to_date). 0 when none matches.
+        [HttpGet("GetCurrentYear")]
+        public async Task<IActionResult> GetCurrentYear()
+        {
+            using SqlConnection con = new SqlConnection(_connectionString);
+            await con.OpenAsync();
+
+            using SqlCommand cmd = new SqlCommand(
+                "select top 1 financial_year_id, year from mas_financial_year where getdate() between from_date and to_date", con);
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+
+            if (await reader.ReadAsync())
+            {
+                return Ok(new yearsDTO
+                {
+                    financial_year_id = reader["financial_year_id"] != DBNull.Value ? Convert.ToInt32(reader["financial_year_id"]) : 0,
+                    year = reader["year"].ToString(),
+                });
+            }
+            return Ok(new yearsDTO { financial_year_id = 0, year = "" });
+        }
+
 
 
         [HttpGet("GetPODetails")]
