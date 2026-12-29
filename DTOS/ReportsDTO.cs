@@ -492,6 +492,16 @@ namespace EMISAPIS.DTOS
         public decimal? po_qty { get; set; }
         public string? directorate_name { get; set; }
         public string? district_name { get; set; }
+        public string? user_name { get; set; }
+        public string? location { get; set; }
+        public string? item_code { get; set; }
+        public string? indent_year { get; set; }
+        public string? tender_no { get; set; }
+        public string? supplier_name { get; set; }
+        public string? po_date { get; set; }
+        public string? po_year { get; set; }
+        public decimal? rate { get; set; }
+        public decimal? total { get; set; }
     }
 
     public class TenderLiveStatusDto

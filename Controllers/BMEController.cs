@@ -1087,6 +1087,58 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
 
 
 
+        /// <summary>
+        /// Suppliers eligible for a new rate contract (legacy EMSNEWRC SupplierNameTender): accepted price in the
+        /// tender and at least one item not yet on any contract. GetSuppliersByTenderId lists already contracted ones.
+        /// </summary>
+        [HttpGet("GetAcceptedSuppliersByTenderId/{tenderId}")]
+        public async Task<IActionResult> GetAcceptedSuppliersByTenderId(int tenderId)
+        {
+            if (tenderId <= 0)
+            {
+                return BadRequest(new { message = "Please provide a valid Tender ID." });
+            }
+
+            const string query = @"
+        SELECT DISTINCT s.supplier_id, s.name
+        FROM tender_items ti
+        INNER JOIN masitems m ON m.item_id = ti.item_id
+        INNER JOIN live_tender_price lp ON lp.tender_item_id = ti.tender_item_id AND lp.isaccept = 'Y'
+        INNER JOIN massuppliers s ON s.supplier_id = lp.supplier_id
+        WHERE ti.tender_id = @TenderId
+          AND NOT EXISTS (
+              SELECT 1
+              FROM contract_items ci
+              INNER JOIN award_of_contract aoc ON aoc.award_of_contract_id = ci.award_of_contract_id
+              WHERE ci.item_id = ti.item_id
+          )
+        ORDER BY s.name";
+
+            try
+            {
+                var list = new List<TenderSupplierrDTO>();
+                using var conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                using var cmd = new SqlCommand(query, conn);
+                cmd.Parameters.AddWithValue("@TenderId", tenderId);
+                await conn.OpenAsync();
+                using var reader = await cmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    list.Add(new TenderSupplierrDTO
+                    {
+                        sId = Convert.ToInt32(reader["supplier_id"]),
+                        sName = Convert.ToString(reader["name"]) ?? string.Empty
+                    });
+                }
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error fetching suppliers for the given tender", error = ex.Message });
+            }
+        }
+
+
         [HttpGet("GetRCreports")]
         public async Task<IActionResult> GetRCreports(
         [FromQuery] string? financialYearId = "",
@@ -1098,8 +1150,16 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
         [FromQuery] int pageSize = 50,
         [FromQuery] string? search = null,
         [FromQuery] string? sortBy = null,
-        [FromQuery] string? sortDir = null)
+        [FromQuery] string? sortDir = null,
+        [FromQuery] string? expiry = null) // "active", "expired", or a number of days ("expires within N days")
         {
+            var expiryFilter = expiry?.Trim().ToLowerInvariant() ?? "";
+            int expiryDays = 0;
+            if (expiryFilter is not ("" or "active" or "expired")
+                && (!int.TryParse(expiryFilter, out expiryDays) || expiryDays < 0 || expiryDays > 3650))
+            {
+                return BadRequest(new { message = "expiry must be active, expired or a number of days." });
+            }
             List<AwardOfContractDTO> list = new List<AwardOfContractDTO>(); 
             // page > 0 → PagedListDto (EMS RC dashboard); page = 0 → legacy plain list.
             var paged = page > 0;
@@ -1125,8 +1185,15 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             convert(varchar, A.CONTRACT_END_DATE, 103) AS CONTRACT_END_DATE,
             A.DOCUMENT_TYPE, A.DOCUMENT_NUMBER, convert(varchar, A.DOCUMENT_DATE, 103) AS DOCUMENT_DATE, 
             convert(varchar, A.DOCUMENT_EXPIRY_DATE, 103) AS DOCUMENT_EXPIRY_DATE, 
-            A.FINANCIAL_YEAR_ID, E.YEAR, A.DOCUMENT_VALUE, A.award_of_contract_id, A.status
+            A.FINANCIAL_YEAR_ID, E.YEAR, A.DOCUMENT_VALUE, A.award_of_contract_id, A.status,
+            V.VALID_TILL, DATEDIFF(DAY, GETDATE(), V.VALID_TILL) AS DAYS_TO_EXPIRY
         FROM AWARD_OF_CONTRACT A
+        -- Last valid day: contract end date, or a later item extension.
+        CROSS APPLY (SELECT MAX(x.d) AS VALID_TILL FROM (
+            SELECT CAST(A.CONTRACT_END_DATE AS date) AS d
+            UNION ALL
+            SELECT CAST(ci.contract_new_end_date AS date) FROM contract_items ci
+            WHERE ci.award_of_contract_id = A.award_of_contract_id AND ci.is_extended = 'Y') x) V
         LEFT OUTER JOIN MASSUPPLIERS B ON (A.SUPPLIER_ID = B.SUPPLIER_ID)
         LEFT OUTER JOIN TENDERS C ON (A.TENDER_ID = C.TENDER_ID)
         LEFT OUTER JOIN DOCUMENT_TYPE D ON (A.DOCUMENT_TYPE = D.DOCUMENT_TYPE_ID)
@@ -1153,6 +1220,14 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                 query += " WHERE " + string.Join(" AND ", conditions);
             }
 
+            var expiryCondition = expiryFilter switch
+            {
+                "" => "",
+                "active" => "AND q.DAYS_TO_EXPIRY >= 0",
+                "expired" => "AND q.DAYS_TO_EXPIRY < 0",
+                _ => "AND q.DAYS_TO_EXPIRY BETWEEN 0 AND @ExpiryDays",
+            };
+
             query = $@"
         WITH q AS ({query})
         SELECT COUNT(*) OVER () AS TotalRows, q.*
@@ -1161,7 +1236,8 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                OR q.CONTRACT_NUMBER LIKE @Search OR q.NAME LIKE @Search OR q.TENDER_NO LIKE @Search
                OR q.CONTRACT_DATE LIKE @Search OR q.CONTRACT_END_DATE LIKE @Search
                OR CAST(q.CONTRACT_DURATION AS VARCHAR(50)) LIKE @Search)
-        ORDER BY {RcReportOrderBy(sortBy, sortDir)}";
+          {expiryCondition}
+        ORDER BY {(expiryDays > 0 && string.IsNullOrEmpty(sortBy) ? "q.VALID_TILL, q.award_of_contract_id DESC" : RcReportOrderBy(sortBy, sortDir))}";
             if (paged)
                 query += "\n        OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
 
@@ -1178,6 +1254,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                         if (parsedSupplierId > 0) cmd.Parameters.AddWithValue("@SupplierId", parsedSupplierId);
                         if (!string.IsNullOrEmpty(parsedStatus) && parsedStatus != "0") cmd.Parameters.AddWithValue("@Status", parsedStatus);
                         cmd.Parameters.AddWithValue("@Search", string.IsNullOrEmpty(searchText) ? DBNull.Value : "%" + searchText + "%");
+                        cmd.Parameters.AddWithValue("@ExpiryDays", expiryDays);
                         if (paged)
                         {
                             cmd.Parameters.AddWithValue("@Offset", (page - 1) * pageSize);
@@ -1209,6 +1286,8 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                                     DocumentExpiryDate = reader["DOCUMENT_EXPIRY_DATE"] != DBNull.Value ? Convert.ToString(reader["DOCUMENT_EXPIRY_DATE"]) ?? "" : "",
                                     Year = reader["YEAR"] != DBNull.Value ? Convert.ToString(reader["YEAR"]) ?? "" : "",
                                     Status = reader["status"] != DBNull.Value ? Convert.ToString(reader["status"]) ?? "" : "",
+                                    ValidTill = reader["VALID_TILL"] != DBNull.Value ? Convert.ToDateTime(reader["VALID_TILL"]).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "",
+                                    DaysToExpiry = reader["DAYS_TO_EXPIRY"] != DBNull.Value ? Convert.ToInt32(reader["DAYS_TO_EXPIRY"]) : null,
 
                                     // Integers & Decimals
                                     SupplierId = reader["SUPPLIER_ID"] != DBNull.Value ? Convert.ToInt32(reader["SUPPLIER_ID"]) : 0,
@@ -1252,7 +1331,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                 "status" => "q.status",
                 _ => null,
             };
-            // Default: newest contract first; award_of_contract_id keeps page boundaries stable.
+            // Default: newest created contract first (a just-generated one is row 1 even if back-dated); the ID keeps page boundaries stable.
             return column == null
                 ? "q.award_of_contract_id DESC"
                 : $"{column} {dir}, q.award_of_contract_id DESC";
@@ -1261,38 +1340,84 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
 
 
         // API 1: Generate New Contract Header (पुराना btnGenPO_Click)
+        // Number format is legacy genPO(): Cont/{tender no. before "/"}/{contracts of the tender + 1}/{year}
         [HttpPost("GenerateContract")]
         public async Task<IActionResult> GenerateContract([FromBody] GenerateContractDTO data)
         {
+            if (data.TenderId <= 0 || data.SupplierId <= 0 || data.FinancialYearId <= 0)
+            {
+                return BadRequest(new { message = "Please select Financial Year, Tender and Supplier." });
+            }
+            if (!DateTime.TryParseExact(data.ContractDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var contractDate))
+            {
+                return BadRequest(new { message = "Invalid Contract Date format. Use yyyy-MM-dd." });
+            }
+
+            // The lock covers check + numbering + insert, so a double click cannot create two contracts.
+            const string existingQuery = @"
+                DECLARE @lock int;
+                EXEC @lock = sp_getapplock @Resource = 'BME.GenerateContract', @LockMode = 'Exclusive',
+                                           @LockOwner = 'Transaction', @LockTimeout = 10000;
+                IF @lock < 0 THROW 50001, 'Another contract is being generated. Please try again.', 1;
+
+                SELECT TOP 1 award_of_contract_id, contract_number
+                FROM AWARD_OF_CONTRACT
+                WHERE tender_id = @TenderId AND supplier_id = @SupplierId AND status = 'I'
+                ORDER BY award_of_contract_id DESC";
+
+            const string insertQuery = @"
+                INSERT INTO AWARD_OF_CONTRACT
+                (TENDER_ID, CONTRACT_DATE, SUPPLIER_ID, flag, FINANCIAL_YEAR_ID, CONTRACT_NUMBER, CONTRACT_TYPE, status)
+                OUTPUT INSERTED.award_of_contract_id, INSERTED.contract_number
+                SELECT t.tender_id, @ContractDate, @SupplierId, 'F', y.financial_year_id,
+                       'Cont/' + LTRIM(RTRIM(LEFT(t.tender_no, CHARINDEX('/', t.tender_no + '/') - 1)))
+                       + '/' + CAST((SELECT COUNT(*) + 1 FROM AWARD_OF_CONTRACT a WHERE a.tender_id = t.tender_id) AS varchar(10))
+                       + '/' + LTRIM(RTRIM(y.year)),
+                       'Rate Contract', 'I'
+                FROM tenders t
+                INNER JOIN mas_financial_year y ON y.financial_year_id = @FinYearId
+                WHERE t.tender_id = @TenderId";
+
             try
             {
-                // Note: यहाँ आपको अपना पुराना genPO() वाला लॉजिक लगाकर नया contractNo बनाना होगा
-                // उदाहरण के लिए मान लेते हैं नया नंबर बन गया:
-                string newContractNo = "Cont/150/1/2021-2022";
+                using var conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                await conn.OpenAsync();
+                using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
 
-                string query = @"
-                INSERT INTO AWARD_OF_CONTRACT 
-                (TENDER_ID, CONTRACT_DATE, SUPPLIER_ID, flag, FINANCIAL_YEAR_ID, CONTRACT_NUMBER, CONTRACT_TYPE, status) 
-                OUTPUT INSERTED.award_of_contract_id
-                VALUES (@TenderId, @ContractDate, @SupplierId, 'F', @FinYearId, @ContractNo, 'Rate Contract', 'I')";
-
-                int newAwardOfContractId = 0;
-
-                using (SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection")))
+                using (var check = new SqlCommand(existingQuery, conn, tx))
                 {
-                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    check.Parameters.AddWithValue("@TenderId", data.TenderId);
+                    check.Parameters.AddWithValue("@SupplierId", data.SupplierId);
+                    using var existing = await check.ExecuteReaderAsync();
+                    if (await existing.ReadAsync())
                     {
-                        cmd.Parameters.AddWithValue("@TenderId", data.TenderId);
-                        cmd.Parameters.AddWithValue("@ContractDate", data.ContractDate);
-                        cmd.Parameters.AddWithValue("@SupplierId", data.SupplierId);
-                        cmd.Parameters.AddWithValue("@FinYearId", data.FinancialYearId);
-                        cmd.Parameters.AddWithValue("@ContractNo", newContractNo);
-
-                        await conn.OpenAsync();
-                        // OUTPUT INSERTED से हमें तुरंत नई ID मिल जाएगी
-                        newAwardOfContractId = (int)await cmd.ExecuteScalarAsync();
+                        var number = Convert.ToString(existing["contract_number"]);
+                        return Conflict(new
+                        {
+                            message = $"Contract {number} already exists for this tender and supplier and is incomplete.",
+                            awardOfContractId = Convert.ToInt32(existing["award_of_contract_id"]),
+                            contractNumber = number
+                        });
                     }
                 }
+
+                int newAwardOfContractId;
+                string? newContractNo;
+                using (var insert = new SqlCommand(insertQuery, conn, tx))
+                {
+                    insert.Parameters.AddWithValue("@TenderId", data.TenderId);
+                    insert.Parameters.AddWithValue("@SupplierId", data.SupplierId);
+                    insert.Parameters.AddWithValue("@FinYearId", data.FinancialYearId);
+                    insert.Parameters.AddWithValue("@ContractDate", contractDate);
+                    using var created = await insert.ExecuteReaderAsync();
+                    if (!await created.ReadAsync())
+                    {
+                        return BadRequest(new { message = "Tender or Financial Year not found." });
+                    }
+                    newAwardOfContractId = Convert.ToInt32(created["award_of_contract_id"]);
+                    newContractNo = Convert.ToString(created["contract_number"]);
+                }
+                await tx.CommitAsync();
 
                 return Ok(new
                 {
@@ -1579,8 +1704,8 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                 string query = @"
                 INSERT INTO contract_items 
                 (award_of_contract_id, no_of_days_for_supply, item_id, basic_rate, tax_type_id, percentage, single_unit_price, licence_number, make, model, domestic_imported)
-                VALUES 
-                (@AocId, @Days, @ItemId, @BasicRate, @TaxId, @Percent, @UnitPrice, @Licence, @Make, @Model, @Category)";
+                SELECT @AocId, @Days, @ItemId, @BasicRate, @TaxId, @Percent, @UnitPrice, @Licence, @Make, @Model, @Category
+                WHERE NOT EXISTS (SELECT 1 FROM contract_items WHERE award_of_contract_id = @AocId AND item_id = @ItemId)";
 
                 using (SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection")))
                 {
@@ -1599,7 +1724,10 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                         cmd.Parameters.AddWithValue("@Category", item.DomesticImported);
 
                         await conn.OpenAsync();
-                        await cmd.ExecuteNonQueryAsync();
+                        if (await cmd.ExecuteNonQueryAsync() == 0)
+                        {
+                            return Conflict(new { message = "This item is already added to the contract." });
+                        }
                     }
                 }
 
@@ -1631,7 +1759,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             aoc.award_of_contract_id, aoc.contract_number, ci.contract_item_id, mi.item_name, 
             ci.no_of_days_for_supply, ci.basic_rate, tt.tax_type_name, ci.percentage,
             ci.single_unit_price, ci.licence_number, ci.make, ci.model, ci.item_id, ci.tax_type_id,
-            CASE WHEN ci.domestic_imported = '1' THEN 'Imported' ELSE 'Domestic' END AS supplycat,
+            CASE WHEN LTRIM(ci.domestic_imported) IN ('1', 'I') THEN 'Imported' ELSE 'Domestic' END AS supplycat,
             CONVERT(varchar, aoc.contract_date, 103) AS contract_date, 
             aoc.supplier_id, aoc.financial_year_id, t.tender_id
         FROM contract_items ci 
@@ -1714,7 +1842,8 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
             single_unit_price = @single_unit_price,
             licence_number = @licence_number,
             make = @make,
-            model = @model
+            model = @model,
+            domestic_imported = COALESCE(@domestic_imported, domestic_imported)
         WHERE contract_item_id = @contract_item_id";
 
             try
@@ -1733,6 +1862,7 @@ where  getdate() between ac.contract_date  and DATEADD(day, 1, ac.contract_end_d
                         cmd.Parameters.AddWithValue("@licence_number", string.IsNullOrWhiteSpace(item.LicenceNumber) ? (object)DBNull.Value : item.LicenceNumber);
                         cmd.Parameters.AddWithValue("@make", string.IsNullOrWhiteSpace(item.Make) ? (object)DBNull.Value : item.Make);
                         cmd.Parameters.AddWithValue("@model", string.IsNullOrWhiteSpace(item.Model) ? (object)DBNull.Value : item.Model);
+                        cmd.Parameters.AddWithValue("@domestic_imported", string.IsNullOrWhiteSpace(item.DomesticImported) ? (object)DBNull.Value : item.DomesticImported);
 
                         await conn.OpenAsync();
                         int rowsAffected = await cmd.ExecuteNonQueryAsync();

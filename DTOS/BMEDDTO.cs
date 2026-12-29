@@ -252,6 +252,8 @@ namespace EMISAPIS.DTOS
         public decimal DocumentValue { get; set; }
         public int AwardOfContractId { get; set; }
         public string Status { get; set; } = string.Empty;
+        public string ValidTill { get; set; } = string.Empty; // contract end date or later item extension, dd/MM/yyyy
+        public int? DaysToExpiry { get; set; } // negative = expired; null = no end date
     }
 
 
@@ -296,9 +298,9 @@ namespace EMISAPIS.DTOS
         public int TaxTypeId { get; set; }
         public decimal Percentage { get; set; }
         public decimal SingleUnitPrice { get; set; }
-        public string LicenceNumber { get; set; } = string.Empty;
-        public string Make { get; set; } = string.Empty;
-        public string Model { get; set; } = string.Empty;
+        public string? LicenceNumber { get; set; }
+        public string? Make { get; set; }
+        public string? Model { get; set; }
         public string DomesticImported { get; set; } = string.Empty; // 0 or 1
     }
 
@@ -333,9 +335,10 @@ namespace EMISAPIS.DTOS
         public int TaxTypeId { get; set; }
         public decimal Percentage { get; set; }
         public decimal SingleUnitPrice { get; set; }
-        public string LicenceNumber { get; set; } = string.Empty;
-        public string Make { get; set; } = string.Empty;
-        public string Model { get; set; } = string.Empty;
+        public string? LicenceNumber { get; set; }
+        public string? Make { get; set; }
+        public string? Model { get; set; }
+        public string? DomesticImported { get; set; } // 0 or 1; null keeps the saved value
     }
 
     public class FinalizeContractDTO

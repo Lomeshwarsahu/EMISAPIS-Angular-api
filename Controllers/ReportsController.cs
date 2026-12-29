@@ -144,7 +144,7 @@ group by r.po_id
 
 
  where p.status in ('Order Placed', 'Completed')
-and m.item_id =@item_id
+and (@item_id = 0 or m.item_id = @item_id) -- 0 = all items
  order by p.po_date desc";
         //    string query = @"
         //    SELECT DISTINCT item_id, item_name
@@ -208,7 +208,7 @@ and m.item_id =@item_id
 
         // GET: api/reports/itemwisedetail-pocell?itemId=
         [HttpGet("itemwisedetail-pocell")]
-        public async Task<IActionResult> GetitemwisedetailPocell(int itemId)
+        public async Task<IActionResult> GetitemwisedetailPocell(int itemId = 0)
         {
             using SqlConnection con = new SqlConnection(_connectionString);
             await con.OpenAsync();
@@ -264,7 +264,7 @@ where r.recieved_date is not null and r.status in ('C', 'Received')
 group by r.po_id
  ) as red on red.po_id = pi.po_id
  where p.status in ('Order Placed', 'Completed')
-and m.item_id =@itemId
+and (@itemId = 0 or m.item_id = @itemId) -- 0 = all items
  order by p.po_date desc";
 
             using SqlCommand cmd = new SqlCommand(query, con);
@@ -612,7 +612,7 @@ and m.item_id =@itemId
 
         // GET: api/reports/indentposummary?directorateId=5&financialYearId=19
         [HttpGet("GetIndentPOSummaryDirwise")]
-        public async Task<IActionResult> GetIndentPOSummaryDirwise(int directorateId, int financialYearId)
+        public async Task<IActionResult> GetIndentPOSummaryDirwise(int directorateId, int? financialYearId)
         {
             List<IndentPOSummaryDirwiseDTO> list = new List<IndentPOSummaryDirwiseDTO>();
 
@@ -658,7 +658,7 @@ and m.item_id =@itemId
         ) idc on idc.indent_consolidation_id=ind.indent_consolidation_id
 
         where p.status not in ('Incomplete','Waiting For Approval','Cancelled')
-          and p.financial_year_id = @FinancialYearId
+          and (@FinancialYearId = 0 or p.financial_year_id = @FinancialYearId) -- 0 = all years
           and p.directorate_id = @DirectorateId
 
         group by idc.consolidated_date,idc.description,p.po_no,p.soissueDT,p.po_date,
@@ -670,7 +670,7 @@ and m.item_id =@itemId
 
             using SqlCommand cmd = new SqlCommand(query, con);
             cmd.Parameters.AddWithValue("@DirectorateId", directorateId);
-            cmd.Parameters.AddWithValue("@FinancialYearId", financialYearId);
+            cmd.Parameters.AddWithValue("@FinancialYearId", financialYearId ?? 0);
 
             using SqlDataReader reader = await cmd.ExecuteReaderAsync();
 
@@ -1016,6 +1016,7 @@ order by d.DBStart_Name_En";
 
         // GET: api/Reports/indentpotenderstatus?directorateId=5&financialYearId=19&districtId=0&searchBy=
         [HttpGet("indentpotenderstatus")]
+        [PagedReport("consolidated_date")]
         public async Task<IActionResult> GetIndentPoTenderStatus(
             [FromQuery] int? directorateId,
             [FromQuery] int? financialYearId,
@@ -2102,9 +2103,22 @@ order by m.location_name";
             return Ok(list);
         }
 
-        // GET: api/Reports/po-summary-consignee-ho?financialYearId=19&directorateId=5
+        /// <summary>
+        /// Report queries convert dates with style 103 (dd/MM/yyyy); the pages send yyyy-MM-dd. Accepts both.
+        /// </summary>
+        private static object ReportDate(string? value) =>
+            DateTime.TryParseExact(value?.Trim(), new[] { "yyyy-MM-dd", "dd/MM/yyyy", "dd-MM-yyyy" },
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+                ? date.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture)
+                : (object?)value ?? DBNull.Value;
+
+        // GET: api/Reports/po-summary-consignee-ho?financialYearId=19&directorateId=5&page=1&pageSize=50
+        // page > 0: one page as PagedListDto. page = 0: every matching row as a plain list (Excel export).
         [HttpGet("po-summary-consignee-ho")]
-        public async Task<IActionResult> GetPOSummaryConsigneeHO([FromQuery] int? financialYearId, [FromQuery] int? directorateId)
+        public async Task<IActionResult> GetPOSummaryConsigneeHO(
+            [FromQuery] int? financialYearId, [FromQuery] int? directorateId,
+            [FromQuery] int page = 0, [FromQuery] int pageSize = 50,
+            [FromQuery] string? search = null, [FromQuery] string? sortBy = null, [FromQuery] string? sortDir = null)
         {
             // "All" directorate/year arrive as blank query values; treat them as 0 instead of failing model binding.
             int yearId = financialYearId ?? 0;
@@ -2112,7 +2126,32 @@ order by m.location_name";
             List<POSummaryConsigneeHoDto> list = new List<POSummaryConsigneeHoDto>();
             string dirFilter = dirId > 0 ? " and p.directorate_id = @DirectorateId " : "";
 
+            bool paged = page > 0;
+            pageSize = Math.Clamp(pageSize, 1, 500);
+            string? searchText = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim()}%";
+            int totalCount = 0;
+
+            // Only these columns can be sorted; the rest of the order keeps pages stable.
+            string? sortColumn = sortBy switch
+            {
+                "podate" => "q.po_date",
+                "outward_no" or "potype" or "po_no" or "name" or "item_code_as_per_tender" or "item_name"
+                    or "DBStart_Name_En" or "location_name" or "po_qty" or "supply_qty" or "received_qty"
+                    or "Install_qty" or "Eqp_Type" => "q." + sortBy,
+                _ => null
+            };
+            string direction = string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase) ? "desc" : "asc";
+            string orderBy = sortColumn switch
+            {
+                null => "q.po_date desc, ",
+                "q.po_date" => $"q.po_date {direction}, ",
+                _ => $"{sortColumn} {direction}, q.po_date desc, "
+            } + "q.po_id desc, q.item_code_as_per_tender, q.consignee_id, q.po_qty, q.totalprice, q.single_unit_price";
+            if (sortColumn is "q.item_code_as_per_tender" or "q.po_qty")
+                orderBy = $"{sortColumn} {direction}, q.po_date desc, q.po_id desc, q.consignee_id, q.totalprice, q.single_unit_price";
+
             string query = $@"
+with q as (
 select distinct p.outward_no, case when isnull(p.potype, 'NP') = 'NP' then 'Normal PO' else 'Covid Po' end as potype,
        p.po_no, convert(varchar, p.po_date, 103) as podate, ms.name, m.item_code_as_per_tender, m.item_name,
        dis.DBStart_Name_En, pi.consignee_id, ml.location_name, pi.quantity as po_qty,
@@ -2143,7 +2182,15 @@ left outer join (
     where r.recieved_date is not null and r.status in ('C') group by r.po_id, r.location_id
 ) as ins on ins.po_id = pi.po_id and ins.location_id = pi.consignee_id
 where (p.financial_year_id = @FinancialYearId or @FinancialYearId = 0) {dirFilter}
-order by p.po_date desc";
+)
+select count(*) over () as TotalRows, q.*
+from q
+where @Search is null
+   or q.outward_no like @Search or q.potype like @Search or q.po_no like @Search or q.podate like @Search
+   or q.name like @Search or q.item_code_as_per_tender like @Search or q.item_name like @Search
+   or q.DBStart_Name_En like @Search or q.location_name like @Search or q.Eqp_Type like @Search
+order by {orderBy}
+{(paged ? "offset @Offset rows fetch next @PageSize rows only" : "")}";
 
             using SqlConnection con = new SqlConnection(_connectionString);
             await con.OpenAsync();
@@ -2151,9 +2198,17 @@ order by p.po_date desc";
             cmd.Parameters.AddWithValue("@FinancialYearId", yearId);
             if (dirId > 0) cmd.Parameters.AddWithValue("@DirectorateId", dirId);
 
+            cmd.Parameters.Add("@Search", System.Data.SqlDbType.NVarChar, 200).Value = (object?)searchText ?? DBNull.Value;
+            if (paged)
+            {
+                cmd.Parameters.Add("@Offset", System.Data.SqlDbType.BigInt).Value = (page - 1L) * pageSize;
+                cmd.Parameters.AddWithValue("@PageSize", pageSize);
+            }
+
             using SqlDataReader reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
+                totalCount = Convert.ToInt32(reader["TotalRows"]);
                 list.Add(new POSummaryConsigneeHoDto
                 {
                     outward_no = reader["outward_no"]?.ToString(),
@@ -2180,6 +2235,7 @@ order by p.po_date desc";
                 });
             }
 
+            if (paged) return Ok(new PagedListDto<POSummaryConsigneeHoDto> { Items = list, TotalCount = totalCount, Page = page, PageSize = pageSize });
             return Ok(list);
         }
 
@@ -2328,6 +2384,7 @@ order by d.DBStart_Name_En, l.location_name";
         // GET: api/Reports/dispatch-detail?itemId=0&directorateId=0&userId=0
         // Reports/DispatchDetail.aspx — PO item per consignee with its supplier dispatch batches.
         [HttpGet("dispatch-detail")]
+        [PagedReport("po_date")]
         public async Task<IActionResult> GetDispatchDetail([FromQuery] int? itemId, [FromQuery] int? directorateId, [FromQuery] int? userId)
         {
             int item = itemId ?? 0;
@@ -2445,18 +2502,27 @@ group by d.Issue_id, d.dispatch_date, d.Tentative_Sdate, d.status, d.dispatch_no
 
         // GET: api/Reports/report-indent-po-details?financialYearId=19&directorateId=5&itemCode=E01
         [HttpGet("report-indent-po-details")]
+        [PagedReport("indent_date")]
         public async Task<IActionResult> GetReportIndentPODetails(
             [FromQuery] int financialYearId = 0,
             [FromQuery] int directorateId = 5,
-            [FromQuery] string? itemCode = "")
+            [FromQuery] string? itemCode = "",
+            [FromQuery] int itemId = 0,
+            [FromQuery] int userId = 0)
         {
             List<ReportIndentPoDetailDto> list = new List<ReportIndentPoDetailDto>();
             string itemFilter = !string.IsNullOrEmpty(itemCode) ? " and m.item_code_as_per_tender = @ItemCode " : "";
+            if (itemId > 0) itemFilter += " and m.item_id = @ItemId ";
+            if (userId > 0) itemFilter += " and l.user_id = @UserId ";
 
             string query = $@"
 select i.indent_id, id.indent_con_no as indent_no, convert(varchar, id.consolidated_date, 103) as indent_date,
        m.item_name, sum(i.indent_quantity) as indent_qty, p.po_no, sum(pi.quantity) as po_qty,
-       dir.facility_aut_name as directorate_name, d.DBStart_Name_En as district_name
+       dir.facility_aut_name as directorate_name, d.DBStart_Name_En as district_name,
+       max(u.user_name) as user_name, max(l.location_name) as location, max(m.item_code_as_per_tender) as item_code,
+       max(fy.year) as indent_year, max(t.tender_no) as tender_no, max(s.name) as supplier_name,
+       convert(varchar, max(p.po_date), 103) as po_date, max(pfy.year) as po_year,
+       max(pi.basicrate) as rate, sum(pi.totalprice) as total
 from indent_items i
 inner join masitems m on m.item_id = i.item_id
 inner join indent ind on ind.indent_id = i.indent_id
@@ -2467,6 +2533,11 @@ inner join maslocations l on l.location_id = ind.facility_id
 left outer join Districts d on d.DP_DistrictID = l.DP_DistrictID
 left outer join po_items pi on pi.indent_id = ind.indent_id and pi.item_id = m.item_id
 left outer join purchase_order p on p.po_id = pi.po_id
+left outer join users u on u.user_id = l.user_id
+left outer join mas_financial_year fy on fy.financial_year_id = id.financial_year_id
+left outer join mas_financial_year pfy on pfy.financial_year_id = p.financial_year_id
+left outer join tenders t on t.tender_id = p.tender_id
+left outer join massuppliers s on s.supplier_id = p.supplier_id
 where (@FinancialYearId = 0 or id.financial_year_id = @FinancialYearId)
   and (@DirectorateId = 0 or id.directorate_id = @DirectorateId)
   {itemFilter}
@@ -2480,6 +2551,8 @@ order by id.consolidated_date desc";
             cmd.Parameters.AddWithValue("@FinancialYearId", financialYearId);
             cmd.Parameters.AddWithValue("@DirectorateId", directorateId);
             if (!string.IsNullOrEmpty(itemCode)) cmd.Parameters.AddWithValue("@ItemCode", itemCode);
+            if (itemId > 0) cmd.Parameters.AddWithValue("@ItemId", itemId);
+            if (userId > 0) cmd.Parameters.AddWithValue("@UserId", userId);
 
             using SqlDataReader reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
@@ -2494,7 +2567,17 @@ order by id.consolidated_date desc";
                     po_no = reader["po_no"]?.ToString(),
                     po_qty = reader["po_qty"] != DBNull.Value ? Convert.ToDecimal(reader["po_qty"]) : 0,
                     directorate_name = reader["directorate_name"]?.ToString(),
-                    district_name = reader["district_name"]?.ToString()
+                    district_name = reader["district_name"]?.ToString(),
+                    user_name = reader["user_name"]?.ToString(),
+                    location = reader["location"]?.ToString(),
+                    item_code = reader["item_code"]?.ToString(),
+                    indent_year = reader["indent_year"]?.ToString(),
+                    tender_no = reader["tender_no"]?.ToString(),
+                    supplier_name = reader["supplier_name"]?.ToString(),
+                    po_date = reader["po_date"]?.ToString(),
+                    po_year = reader["po_year"]?.ToString(),
+                    rate = reader["rate"] != DBNull.Value ? Convert.ToDecimal(reader["rate"]) : (decimal?)null,
+                    total = reader["total"] != DBNull.Value ? Convert.ToDecimal(reader["total"]) : (decimal?)null
                 });
             }
 
@@ -3294,8 +3377,8 @@ order by p.AIDDATE desc";
             using SqlConnection con = new SqlConnection(_connectionString);
             await con.OpenAsync();
             using SqlCommand cmd = new SqlCommand(query, con);
-            cmd.Parameters.AddWithValue("@FromDate", fromDate);
-            cmd.Parameters.AddWithValue("@ToDate", toDate);
+            cmd.Parameters.AddWithValue("@FromDate", ReportDate(fromDate));
+            cmd.Parameters.AddWithValue("@ToDate", ReportDate(toDate));
 
             using SqlDataReader reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
@@ -3331,7 +3414,7 @@ order by p.AIDDATE desc";
 
         // GET: api/Reports/tender-wise-po-details
         [HttpGet("tender-wise-po-details")]
-        public async Task<IActionResult> GetTenderWisePODetails([FromQuery] int tenderId)
+        public async Task<IActionResult> GetTenderWisePODetails([FromQuery] int tenderId = 0)
         {
             List<TenderWisePoDetailDto> list = new List<TenderWisePoDetailDto>();
             string query = @"
@@ -3371,7 +3454,7 @@ left outer join (
     left outer join receipt_item_details ri on ri.receipt_id = r.receipt_id
     where r.recieved_date is not null and r.status in ('C') group by r.po_id
 ) as ins on ins.po_id = pi.po_id
-where p.status = 'Order Placed' and t.tender_id = @TenderId
+where p.status = 'Order Placed' and (@TenderId = 0 or t.tender_id = @TenderId) -- 0 = all tenders
 group by t.tender_id, t.tender_no, t.tender_date, p.po_id, p.outward_no, p.po_no, p.po_date, c.basic_rate,
          c.percentage, c.contract_end_date, c.contract_date, Supplyqty, re.receiptQTY, ins.insqty,
          dir.facility_aut_name, mas.name, ms.item_code_as_per_tender, ms.item_name
@@ -3414,6 +3497,7 @@ order by POdate";
 
         // GET: api/Reports/equipment-tag-report
         [HttpGet("equipment-tag-report")]
+        [PagedReport("receiptDate")]
         public async Task<IActionResult> GetEquipmentTagReport(
             [FromQuery] string? poType,
             [FromQuery] string? fromDate,
@@ -3572,8 +3656,8 @@ order by chequeDate desc";
             using SqlConnection con = new SqlConnection(_connectionString);
             await con.OpenAsync();
             using SqlCommand cmd = new SqlCommand(query, con);
-            if (!string.IsNullOrEmpty(fromDate)) cmd.Parameters.AddWithValue("@FromDate", fromDate);
-            if (!string.IsNullOrEmpty(toDate)) cmd.Parameters.AddWithValue("@ToDate", toDate);
+            if (!string.IsNullOrEmpty(fromDate)) cmd.Parameters.AddWithValue("@FromDate", ReportDate(fromDate));
+            if (!string.IsNullOrEmpty(toDate)) cmd.Parameters.AddWithValue("@ToDate", ReportDate(toDate));
 
             using SqlDataReader reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())

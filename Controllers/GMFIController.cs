@@ -1,3 +1,4 @@
+using EMISAPIS.Helpers;
 using EMISAPIS.DTOS;
 using EMISAPIS.DTOS.EMISAPIS.DTOS;
 using EMISAPIS.Models;
@@ -2776,7 +2777,7 @@ WHERE 1=1";
         public async Task<IActionResult> GetConsolidatedGridData([FromBody] GridFilterDto filters)
         {
             // Validation segment mirroring your legacy selectIndex == 0 logic
-            if (filters == null || filters.FinancialYearId <= 0)
+            if (filters == null || filters.FinancialYearId < 0) // 0 = all years
             {
                 return BadRequest(new { message = "Please Select a Valid Financial Year." });
             }
@@ -2844,7 +2845,7 @@ WHERE 1=1";
                         INNER JOIN v_Tenderstatus ti ON ti.item_id = t.item_id AND ti.tender_date = t.tenderDT
                     ) t ON t.item_id = m.item_id
                     WHERE i.status = 'C' 
-                      AND i.financial_year_id = @FinancialYearId
+                      AND (@FinancialYearId = 0 OR i.financial_year_id = @FinancialYearId)
                       {whDirectorate}
                     GROUP BY i.consolidated_date, i.description, m.item_id, m.item_code_as_per_tender, m.item_name, 
                              rcEndDT, rc.make, rc.model, PriceIncGST, Supplier, tenderDT, tender_no, finalstatus, POQTY
@@ -2891,7 +2892,7 @@ WHERE 1=1";
         [HttpGet("GetUnpaidPoGridData")]
         public async Task<IActionResult> GetUnpaidPoGridData([FromQuery] int financialYearId, [FromQuery] string? fromDate = null, [FromQuery] string? toDate = null)
         {
-            if (financialYearId <= 0)
+            if (financialYearId < 0) // 0 = all years
             {
                 return BadRequest(new { message = "Please Select a Valid Financial Year." });
             }
@@ -2934,7 +2935,7 @@ WHERE 1=1";
         INNER JOIN purchase_order p ON p.po_id = v.po_id
         LEFT OUTER JOIN tenders t ON t.tender_id = p.tender_id
         WHERE v.Paymentstatus = 'Unpaid' 
-          AND p.financial_year_id = @FinancialYearId
+          AND (@FinancialYearId = 0 OR p.financial_year_id = @FinancialYearId)
           {whereFromToSql}
         ORDER BY p.po_Date DESC";
 
@@ -3083,6 +3084,7 @@ WHERE 1=1";
         }
 
         [HttpGet("GetSupplierDispatchReport")]
+        [PagedReport("InvoiceDate")]
         public async Task<IActionResult> GetSupplierDispatchReport([FromQuery] string poType, [FromQuery] string startDate, [FromQuery] string endDate)
         {
             if (string.IsNullOrWhiteSpace(startDate))

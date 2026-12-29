@@ -319,12 +319,13 @@ FROM (
         /// <summary>ReportPOEligible.aspx — detail grid of eligible consignees.</summary>
         [HttpGet("eligible-detail")]
         public async Task<IActionResult> GetEligibleDetail(
-            [FromQuery] int financialYearId,
-            [FromQuery] int authorityId,
+            [FromQuery] int financialYearId = 0,
+            [FromQuery] int authorityId = 0,
             [FromQuery] string? itemCode = null)
         {
-            if (financialYearId <= 0 || authorityId <= 0)
-                return BadRequest(new { message = "financialYearId and authorityId are required." });
+            // 0 = all years / all directorates.
+            var scope = (authorityId > 0 ? $" AND f.facility_aut_id = {authorityId}" : "")
+                + (financialYearId > 0 ? $" AND mif.financial_year_id = {financialYearId}" : "");
 
             var sql = $@"
 SELECT u.user_id, u.user_name, mif.year, CONVERT(VARCHAR, id.consolidated_date, 103) AS consolidated_date,
@@ -362,7 +363,7 @@ LEFT OUTER JOIN
     INNER JOIN tenders t ON t.tender_id = ac.tender_id
     WHERE GETDATE() BETWEEN ac.contract_date AND ac.contract_end_date
 ) rc ON rc.item_id = m.item_id
-WHERE 1=1 AND f.facility_aut_id = {authorityId} AND mif.financial_year_id = {financialYearId}
+WHERE 1=1{scope}
 AND pi.POQTY IS NULL AND rc.tender_no IS NOT NULL
 GROUP BY m.item_code_as_per_tender, m.item_id, pi.POQTY, m.item_name, pi.grossvalue, pi.netvalue,
 rc.name, rc.tender_no, rc.basic_rate, rc.percentage, f.facility_aut_code, f.facility_aut_id,
