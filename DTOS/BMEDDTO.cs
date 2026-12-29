@@ -944,6 +944,22 @@ namespace EMISAPIS.DTOS
         public decimal? Gst { get; set; }
     }
 
+    public class SavePriceBidRequest
+    {
+        public int TPriceId { get; set; } // 0 = new row
+        public int TenderItemId { get; set; }
+        public int SupplierId { get; set; }
+        public decimal? BasicRate { get; set; }
+        public decimal? Gst { get; set; }
+        public decimal? Cmc1 { get; set; } // blank = 0
+        public decimal? Cmc2 { get; set; }
+        public decimal? Cmc3 { get; set; }
+        public decimal? Cmc4 { get; set; }
+        public decimal? Cmc5 { get; set; }
+        public IFormFile? FileUploadReagent { get; set; }
+        public IFormFile? FileUploadAccessories { get; set; }
+    }
+
     public class TenderAcceptRequestDto
     {
         public int TPriceId { get; set; }
@@ -951,11 +967,11 @@ namespace EMISAPIS.DTOS
         public DateTime NegoDate { get; set; } // Frontend standard 'yyyy-MM-dd' auto-parse hoga
 
         // CMC Year Rates
-        public decimal Cmc1 { get; set; }
-        public decimal Cmc2 { get; set; }
-        public decimal Cmc3 { get; set; }
-        public decimal Cmc4 { get; set; }
-        public decimal Cmc5 { get; set; }
+        public decimal? Cmc1 { get; set; }
+        public decimal? Cmc2 { get; set; }
+        public decimal? Cmc3 { get; set; }
+        public decimal? Cmc4 { get; set; }
+        public decimal? Cmc5 { get; set; }
 
         // IFormFile handles dynamic multipart/form-data uploads
         public IFormFile? FileUploadReagent { get; set; }

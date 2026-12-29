@@ -531,6 +531,16 @@ namespace EMISAPIS.DTOS
         public string? finalstatus { get; set; }
         public string? year { get; set; }
         public int? total_items { get; set; }
+        public string? tender_description { get; set; }
+        public string? cover_a_entry { get; set; }
+        public string? cover_b_entry { get; set; }
+        public string? cover_demo { get; set; }
+        public string? cover_c { get; set; }
+        public int price_not_found { get; set; }
+        public int price_found { get; set; }
+        public int price_entry { get; set; }
+        public int accept { get; set; }
+        public int reject { get; set; }
     }
 
     public class TenderStatusItemWiseDto

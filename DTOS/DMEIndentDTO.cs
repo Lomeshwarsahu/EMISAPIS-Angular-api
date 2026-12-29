@@ -242,6 +242,7 @@ namespace EMISAPIS.DTOS
         public string? DispatchNo { get; set; }
         public string? ASLetterNo { get; set; }
         public string? ASDate { get; set; }
+        public string? IsApproved { get; set; } // 'Y' = frozen and sent to CGMSC
     }
 
 

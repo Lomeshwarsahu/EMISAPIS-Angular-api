@@ -2663,14 +2663,31 @@ order by t.tender_no";
             List<TenderStatusReportDto> list = new List<TenderStatusReportDto>();
             string query = @"
 select t.tender_id, t.tender_no, convert(varchar, t.tender_date, 103) as tender_date,
-       s.cStatus as finalstatus, f.year, count(distinct ti.item_id) as total_items
+       s.cStatus as finalstatus, f.year, t.tender_description,
+       convert(varchar(10), t.cover_a, 103) as cover_a, convert(varchar(10), t.cover_b, 103) as cover_b,
+       convert(varchar(10), t.cover_Demo, 103) as cover_demo, convert(varchar(10), t.cover_c, 103) as cover_c,
+       isnull(i.total_items, 0) as total_items, isnull(i.price_not_found, 0) as price_not_found, isnull(i.reject, 0) as reject,
+       isnull(p.price_found, 0) as price_found, isnull(p.price_entry, 0) as price_entry, isnull(p.accept, 0) as accept
 from tenders t
 inner join mas_financial_year f on f.financial_year_id = t.financial_year_id
-left outer join tender_items ti on ti.tender_id = t.tender_id
+left outer join (
+    select tender_id, count(distinct item_id) as total_items,
+           sum(case when priceflag = 'N' and rejectdate is null then 1 else 0 end) as price_not_found,
+           sum(case when rejectdate is not null then 1 else 0 end) as reject
+    from tender_items group by tender_id
+) i on i.tender_id = t.tender_id
+left outer join (
+    select ti.tender_id,
+           count(distinct case when ti.priceflag is null then ti.item_id end) as price_found,
+           count(distinct case when l.basicrate is not null then ti.item_id end) as price_entry,
+           count(distinct case when l.basicrate is not null and l.isaccept = 'Y' then ti.item_id end) as accept
+    from tender_items ti
+    inner join live_tender_price l on l.tender_item_id = ti.tender_item_id
+    group by ti.tender_id
+) p on p.tender_id = t.tender_id
 left outer join mascoverstatus s on s.csid = t.csid
 where (@YearId = 0 or t.financial_year_id = @YearId)
   and (@StatusId = 0 or t.csid = @StatusId)
-group by t.tender_id, t.tender_no, t.tender_date, s.cStatus, f.year
 order by t.tender_date desc";
 
             using SqlConnection con = new SqlConnection(_connectionString);
@@ -2689,7 +2706,17 @@ order by t.tender_date desc";
                     tender_date = reader["tender_date"]?.ToString(),
                     finalstatus = reader["finalstatus"]?.ToString(),
                     year = reader["year"]?.ToString(),
-                    total_items = reader["total_items"] != DBNull.Value ? Convert.ToInt32(reader["total_items"]) : 0
+                    total_items = Convert.ToInt32(reader["total_items"]),
+                    tender_description = reader["tender_description"]?.ToString(),
+                    cover_a_entry = reader["cover_a"]?.ToString(),
+                    cover_b_entry = reader["cover_b"]?.ToString(),
+                    cover_demo = reader["cover_demo"]?.ToString(),
+                    cover_c = reader["cover_c"]?.ToString(),
+                    price_not_found = Convert.ToInt32(reader["price_not_found"]),
+                    price_found = Convert.ToInt32(reader["price_found"]),
+                    price_entry = Convert.ToInt32(reader["price_entry"]),
+                    accept = Convert.ToInt32(reader["accept"]),
+                    reject = Convert.ToInt32(reader["reject"])
                 });
             }
 

@@ -835,7 +835,7 @@ inner join masitemP p on p.PID=m.pid
        
 
         [HttpGet("GetTenderList1/{mode}")]
-        public async Task<IActionResult> GetTenderList1(int mode)
+        public async Task<IActionResult> GetTenderList1(int mode, [FromQuery] string? roleId = null)
         {
             var strcsid = "";
             var whUnderObjectClaim = " ";
@@ -848,8 +848,17 @@ inner join masitemP p on p.PID=m.pid
                 // Cover A Evaluation dropdown: latest tender on top; ISNULL so a tender without a number is not a blank row
                 sql = @"SELECT tender_id, ISNULL(tender_no, 'NA') + ' ,OpenDT-' + CONVERT(VARCHAR, cover_a, 103) AS name
                 FROM tenders
-                WHERE csid = 2 AND financial_year_id >= 15 AND cover_a IS NOT NULL
-                ORDER BY tender_id DESC";
+                WHERE csid = 2 AND financial_year_id >= 15 AND cover_a IS NOT NULL";
+                // Changed from legacy: a tender this role has frozen leaves the list (freeze once),
+                // unless a supplier added later still waits for this role's evaluation
+                if (!string.IsNullOrEmpty(roleId))
+                {
+                    bool isTech = roleId == "22" || roleId == "12";
+                    sql += $@" AND (ISNULL({(isTech ? "ISCovAFinishedTech" : "ISCovAFinishedFin")}, 'N') <> 'Y'
+                        OR EXISTS (SELECT 1 FROM masschemesstatusdetails sc WHERE sc.SCHEMEID = tenders.tender_id
+                                   AND sc.{(isTech ? "ISCovTechEli" : "IsCOVFinEli")} IS NULL))";
+                }
+                sql += " ORDER BY tender_id DESC";
             }
             else if (mode == 2)
             {
@@ -4944,15 +4953,15 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
                     }
 
                     string finishSql = isTech
-                        ? "UPDATE tenders SET ISCovAFinishedTech = 'Y', ISCovAFinishedTechEntry = GETDATE(), TechUserid = @UId WHERE tender_id = @Tid"
-                        : "UPDATE tenders SET ISCovAFinishedFin = 'Y', ISCovAFinishedEntry = GETDATE(), FinUserid = @UId WHERE tender_id = @Tid";
+                        ? "UPDATE tenders SET ISCovAFinishedTech = 'Y', ISCovAFinishedTechEntry = GETDATE(), TechUserid = @UId WHERE tender_id = @Tid AND csid = 2 AND ISNULL(ISCovAFinishedTech, 'N') <> 'Y'"
+                        : "UPDATE tenders SET ISCovAFinishedFin = 'Y', ISCovAFinishedEntry = GETDATE(), FinUserid = @UId WHERE tender_id = @Tid AND csid = 2 AND ISNULL(ISCovAFinishedFin, 'N') <> 'Y'";
                     using (SqlCommand finishCmd = new SqlCommand(finishSql, conn))
                     {
                         finishCmd.Parameters.AddWithValue("@UId", request.UserId);
                         finishCmd.Parameters.AddWithValue("@Tid", request.TenderId);
                         int rows = await finishCmd.ExecuteNonQueryAsync();
                         if (rows == 0)
-                            return NotFound(new { message = "Tender not found." });
+                            return BadRequest(new { message = "Cover A evaluation is already frozen for this tender" });
                     }
 
                     return Ok(new { message = "Completed Evaluation, Please Go to upload Object Claim Summary" });
@@ -4985,7 +4994,11 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
                 {
                     // 2. Role based Dynamic Column Logic
                     string techFinEval = "";
-                    if (request.RoleId == "22" || request.RoleId == "12")
+                    // Once this role has frozen the tender, a saved evaluation can no longer be changed
+                    bool isTech = request.RoleId == "22" || request.RoleId == "12";
+                    string evalColumn = isTech ? "ISCovTechEli" : "IsCOVFinEli";
+                    string frozenColumn = isTech ? "ISCovAFinishedTech" : "ISCovAFinishedFin";
+                    if (isTech)
                     {
                         techFinEval = @"ISCovTechEli = @Eli, 
                                 CovATechRemarksBefore_OBClM = @Remarks, 
@@ -5002,7 +5015,9 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
 
                     string updateSql = $@"UPDATE masschemesstatusdetails 
                                  SET {techFinEval} 
-                                 WHERE SCHSTATUSDID = @StatusId AND schemeid = @SId";
+                                 WHERE SCHSTATUSDID = @StatusId AND schemeid = @SId
+                                 AND ({evalColumn} IS NULL OR NOT EXISTS (SELECT 1 FROM tenders t
+                                      WHERE t.tender_id = @SId AND t.{frozenColumn} = 'Y'))";
 
                     using (SqlCommand cmd = new SqlCommand(updateSql, conn))
                     {
@@ -5018,7 +5033,7 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
                         if (rowsAffected > 0)
                             return Ok(new { message = "Updated Successfully" });
                         else
-                            return NotFound(new { message = "Record not found to update." });
+                            return NotFound(new { message = "Not saved: Cover A evaluation is already frozen, or the record was not found." });
                     }
                 }
             }
@@ -5238,6 +5253,133 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
             }
         }
 
+        // Bidders of this tender item who may get a price. Legacy ddlsupplier: a GeM tender still at Cover A lists every
+        // bidder of the item (tender_details_PriceEntryGEM); otherwise only bidders cleared in Cover B and demo.
+        private const string PriceBidderSql = @"FROM tender_items ti
+                INNER JOIN tenders t ON t.tender_id = ti.tender_id
+                INNER JOIN masschemesstatusdetails s ON s.SCHEMEID = t.tender_id
+                INNER JOIN schemestatusdetailschild sc ON sc.SCHSTATUSDID = s.SCHSTATUSDID AND sc.ITEMID = ti.item_id
+                INNER JOIN massuppliers sp ON sp.supplier_id = s.SUPPLIERID
+                WHERE ti.tender_item_id = @TItemId
+                  AND ((t.csid = 2 AND t.isgemTender = 'Y')
+                       OR (s.ISELIGIBLE_B = 'Y' AND sc.FLAGCOB = 'Y' AND sc.FLAGCOC = 'Y'))";
+
+        [HttpGet("GetPriceBidSuppliers/{tenderItemId}")]
+        public async Task<IActionResult> GetPriceBidSuppliers(int tenderItemId)
+        {
+            try
+            {
+                var list = new List<object>();
+                using SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                using SqlCommand cmd = new SqlCommand("SELECT DISTINCT sp.supplier_id, sp.name " + PriceBidderSql + " ORDER BY sp.name", conn);
+                cmd.Parameters.AddWithValue("@TItemId", tenderItemId);
+                await conn.OpenAsync();
+                using SqlDataReader r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                    list.Add(new { SupplierId = Convert.ToInt32(r["supplier_id"]), SupplierName = r["name"]?.ToString() ?? "" });
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error fetching suppliers", error = ex.Message });
+            }
+        }
+
+        // Price Bid Entry add / edit row. Legacy tender_details_PriceEntry(.Only/.GEM) gvBatches_RowUpdating:
+        // TPriceId 0 = insert; otherwise only the CMC years and PDFs change (supplier, rate and GST stay locked).
+        [HttpPost("SavePriceBid")]
+        public async Task<IActionResult> SavePriceBid([FromForm] SavePriceBidRequest request)
+        {
+            const long maxPdfBytes = 3000000; // legacy limit
+            if (request.TenderItemId <= 0) return BadRequest(new { message = "Invalid tender item" });
+            if (request.TPriceId == 0)
+            {
+                if (request.SupplierId <= 0) return BadRequest(new { message = "Select Supplier" });
+                if (request.BasicRate == null || request.BasicRate <= 0) return BadRequest(new { message = "Enter Basic Rate" });
+                if (request.Gst == null || !new decimal[] { 0, 5, 12, 18, 28 }.Contains(request.Gst.Value))
+                    return BadRequest(new { message = "GST % is Wrong" });
+            }
+            decimal[] cmc = { request.Cmc1 ?? 0, request.Cmc2 ?? 0, request.Cmc3 ?? 0, request.Cmc4 ?? 0, request.Cmc5 ?? 0 };
+            if (cmc.Any(c => c < 0)) return BadRequest(new { message = "CMC Year values cannot be negative." });
+            foreach (var file in new[] { request.FileUploadReagent, request.FileUploadAccessories })
+            {
+                if (file == null) continue;
+                if (Path.GetExtension(file.FileName).ToLower() != ".pdf") return BadRequest(new { message = "Please upload pdf file only." });
+                if (file.Length > maxPdfBytes) return BadRequest(new { message = "You can't upload a file of more than 3 MB." });
+            }
+
+            try
+            {
+                using SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                await conn.OpenAsync();
+                // Rolled back on dispose unless committed, so a failed PDF save leaves no half-saved row
+                using SqlTransaction tx = conn.BeginTransaction();
+                int priceId = request.TPriceId;
+
+                if (priceId == 0)
+                {
+                    using (SqlCommand d = new SqlCommand(@"SELECT COUNT(*) FROM live_tender_price WITH (UPDLOCK, HOLDLOCK)
+                        WHERE tender_item_id = @TItemId AND supplier_id = @Sid", conn, tx))
+                    {
+                        d.Parameters.AddWithValue("@TItemId", request.TenderItemId);
+                        d.Parameters.AddWithValue("@Sid", request.SupplierId);
+                        if (Convert.ToInt32(await d.ExecuteScalarAsync()) > 0)
+                            return BadRequest(new { message = "Price already entered for this supplier" });
+                    }
+                    using SqlCommand ins = new SqlCommand(@"INSERT INTO live_tender_price
+                            (tender_item_id, basicrate, GST, supplier_id, tpricestatus, entryDate, item_id, childid, CMC1, CMC2, CMC3, CMC4, CMC5)
+                        SELECT TOP 1 ti.tender_item_id, @Rate, @Gst, s.SUPPLIERID, 'P', GETDATE(), ti.item_id, sc.ChildID, @C1, @C2, @C3, @C4, @C5
+                        " + PriceBidderSql + @" AND s.SUPPLIERID = @Sid;
+                        IF @@ROWCOUNT = 1 SELECT CAST(SCOPE_IDENTITY() AS int);", conn, tx);
+                    ins.Parameters.AddWithValue("@TItemId", request.TenderItemId);
+                    ins.Parameters.AddWithValue("@Sid", request.SupplierId);
+                    ins.Parameters.AddWithValue("@Rate", request.BasicRate!.Value);
+                    ins.Parameters.AddWithValue("@Gst", request.Gst!.Value);
+                    for (int i = 0; i < cmc.Length; i++) ins.Parameters.AddWithValue($"@C{i + 1}", cmc[i]);
+                    object? newId = await ins.ExecuteScalarAsync();
+                    if (newId == null || newId == DBNull.Value)
+                        return BadRequest(new { message = "This supplier is not eligible for this item" });
+                    priceId = Convert.ToInt32(newId);
+                }
+                else
+                {
+                    // An accepted / rejected price is final here
+                    using SqlCommand upd = new SqlCommand(@"UPDATE live_tender_price
+                        SET entryDate = GETDATE(), CMC1 = @C1, CMC2 = @C2, CMC3 = @C3, CMC4 = @C4, CMC5 = @C5
+                        WHERE tppriceid = @Id AND tender_item_id = @TItemId AND ISNULL(isaccept, '') = ''", conn, tx);
+                    upd.Parameters.AddWithValue("@Id", priceId);
+                    upd.Parameters.AddWithValue("@TItemId", request.TenderItemId);
+                    for (int i = 0; i < cmc.Length; i++) upd.Parameters.AddWithValue($"@C{i + 1}", cmc[i]);
+                    if (await upd.ExecuteNonQueryAsync() == 0)
+                        return BadRequest(new { message = "Price not found, or it is already accepted / rejected" });
+                }
+
+                // Legacy names: ~/Upload_Reagent/<tenderItemId>_ReagentDoc<priceId>.pdf
+                string legacyRoot = LegacyFileRoot.Resolve(_config, _env);
+                async Task SavePdf(IFormFile? file, string folder, string kind, string pathColumn, string mongoColumn)
+                {
+                    if (file == null) return;
+                    string name = $"{request.TenderItemId}_{kind}Doc{priceId}.pdf";
+                    Directory.CreateDirectory(Path.Combine(legacyRoot, folder));
+                    using (var stream = new FileStream(Path.Combine(legacyRoot, folder, name), FileMode.Create))
+                        await file.CopyToAsync(stream);
+                    using SqlCommand f = new SqlCommand($"UPDATE live_tender_price SET {pathColumn} = @Path, {mongoColumn} = NULL WHERE tppriceid = @Id", conn, tx);
+                    f.Parameters.AddWithValue("@Path", $"~/{folder}/{name}");
+                    f.Parameters.AddWithValue("@Id", priceId);
+                    await f.ExecuteNonQueryAsync();
+                }
+                await SavePdf(request.FileUploadReagent, "Upload_Reagent", "Reagent", "filePathReagent", "isMongoReagent");
+                await SavePdf(request.FileUploadAccessories, "Upload_Accessories", "Accessories", "filePathAccessories", "isMongoAccessories");
+
+                await tx.CommitAsync();
+                return Ok(new { message = "Saved Successfully", TPriceId = priceId });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error saving price", error = ex.Message });
+            }
+        }
+
         [HttpPost("RejectTenderItem")]
         public async Task<IActionResult> RejectTenderItem([FromBody] TenderRejectRequestDto request)
         {
@@ -5305,10 +5447,7 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
             if (request.TPriceId <= 0)
                 return BadRequest(new { message = "Invalid Tender Price ID." });
 
-            // CMC 0 is allowed (never stored as NULL); a missing field is refused instead of binding to 0
-            string[] cmcKeys = { "Cmc1", "Cmc2", "Cmc3", "Cmc4", "Cmc5" };
-            if (cmcKeys.Any(k => string.IsNullOrWhiteSpace(Request.Form[k])))
-                return BadRequest(new { message = "All CMC Years (1-5) are mandatory (enter 0 if none)." });
+            // CMC is optional: a blank or missing year is saved as 0 (never NULL)
             if (request.Cmc1 < 0 || request.Cmc2 < 0 || request.Cmc3 < 0 || request.Cmc4 < 0 || request.Cmc5 < 0)
                 return BadRequest(new { message = "CMC Year values cannot be negative." });
             if (request.NegoPrice <= 0)
@@ -5383,11 +5522,11 @@ select t.tender_id, isnull(nosItems,0) as NoSitems,
                     {
                         cmd.Parameters.AddWithValue("@NegoPrice", request.NegoPrice);
                         cmd.Parameters.AddWithValue("@NegoDate", request.NegoDate);
-                        cmd.Parameters.AddWithValue("@C1", request.Cmc1);
-                        cmd.Parameters.AddWithValue("@C2", request.Cmc2);
-                        cmd.Parameters.AddWithValue("@C3", request.Cmc3);
-                        cmd.Parameters.AddWithValue("@C4", request.Cmc4);
-                        cmd.Parameters.AddWithValue("@C5", request.Cmc5);
+                        cmd.Parameters.AddWithValue("@C1", request.Cmc1 ?? 0);
+                        cmd.Parameters.AddWithValue("@C2", request.Cmc2 ?? 0);
+                        cmd.Parameters.AddWithValue("@C3", request.Cmc3 ?? 0);
+                        cmd.Parameters.AddWithValue("@C4", request.Cmc4 ?? 0);
+                        cmd.Parameters.AddWithValue("@C5", request.Cmc5 ?? 0);
                         cmd.Parameters.AddWithValue("@ReagentFile", reagentFileName);
                         cmd.Parameters.AddWithValue("@AccFile", accessoriesFileName);
                         cmd.Parameters.AddWithValue("@Id", request.TPriceId);

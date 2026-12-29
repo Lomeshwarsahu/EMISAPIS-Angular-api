@@ -764,10 +764,11 @@ namespace EMISAPIS.Controllers
                 if (objEnd == null) return BadRequest(new { message = "Claim Objection End Date not found for this tender" });
                 if (covB.Date < objEnd) return BadRequest(new { message = "Cover B Date Should be Greater/Equal to Tender Claim Objection Last Date" });
 
-                using SqlCommand u = new SqlCommand("UPDATE tenders SET csid = 3, cover_b = @B WHERE tender_id = @Tid", conn);
+                using SqlCommand u = new SqlCommand("UPDATE tenders SET csid = 3, cover_b = @B WHERE tender_id = @Tid AND csid IN (2, 7)", conn);
                 u.Parameters.AddWithValue("@B", covB.Date);
                 u.Parameters.AddWithValue("@Tid", request.TenderId);
-                await u.ExecuteNonQueryAsync();
+                if (await u.ExecuteNonQueryAsync() == 0)
+                    return BadRequest(new { message = "Cover A is already finalized for this tender" });
                 return Ok(new { message = "COVER-A Final Summary Sheet Updated Successfully" });
             }
             catch (Exception ex)
@@ -943,11 +944,12 @@ namespace EMISAPIS.Controllers
                 if (end.Date <= start.Date)
                     return BadRequest(new { message = "Object Claim End Date Should be Greater to Start Date" });
 
-                using SqlCommand u = new SqlCommand("UPDATE tenders SET csid = 7, ObjCStartDT = @S, ObjCEndDT = @E WHERE tender_id = @Tid", conn);
+                using SqlCommand u = new SqlCommand("UPDATE tenders SET csid = 7, ObjCStartDT = @S, ObjCEndDT = @E WHERE tender_id = @Tid AND csid = 2", conn);
                 u.Parameters.AddWithValue("@S", start.Date);
                 u.Parameters.AddWithValue("@E", end.Date);
                 u.Parameters.AddWithValue("@Tid", request.TenderId);
-                await u.ExecuteNonQueryAsync();
+                if (await u.ExecuteNonQueryAsync() == 0)
+                    return BadRequest(new { message = "Object Claim is already frozen for this tender" });
                 return Ok(new { message = "Object Claim Uploaded Successfully" });
             }
             catch (Exception ex)
@@ -1165,7 +1167,7 @@ namespace EMISAPIS.Controllers
             if (request.File == null || request.File.Length == 0) return BadRequest(new { message = "Please Upload Demo for Bulk" });
             if (!string.Equals(Path.GetExtension(request.File.FileName), ".pdf", StringComparison.OrdinalIgnoreCase))
                 return BadRequest(new { message = "Please Choose PDF File for DEMO" });
-            if (request.File.Length > 1000000) return BadRequest(new { message = "File More than 1 MB." });
+            if (request.File.Length > 5 * 1024 * 1024) return BadRequest(new { message = "File More than 5 MB." });
             if (!DateTime.TryParse(request.PriceBidDate, out DateTime priceBidDate))
                 return BadRequest(new { message = "COVER B Shorlisted Not Saved,Please Check Shortlist Items " });
 
@@ -1173,6 +1175,14 @@ namespace EMISAPIS.Controllers
             {
                 using SqlConnection conn = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
                 await conn.OpenAsync();
+
+                // Freeze once: only a tender still at Cover B / Demo. Checked before the PDF is stored.
+                using (SqlCommand s = new SqlCommand("SELECT COUNT(*) FROM tenders WHERE tender_id = @Tid AND csid IN (3, 4)", conn))
+                {
+                    s.Parameters.AddWithValue("@Tid", request.TenderId);
+                    if (Convert.ToInt32(await s.ExecuteScalarAsync()) == 0)
+                        return BadRequest(new { message = "Cover B is already frozen for this tender" });
+                }
 
                 string pending = await GetPendingCoverBAsync(conn, request.TenderId);
                 if (pending != "") return BadRequest(new { message = "Pending Cover B for item " + pending });

@@ -476,7 +476,8 @@ ORDER BY a.entrydate DESC, a.indentid DESC";
             CASE WHEN i.BUDGETID IS NOT NULL THEN h.headName ELSE '' END AS BudgetName,
             i.DispatchNo,
             i.ASLetterNo,
-            CONVERT(varchar, i.ASDate, 103) AS ASDate
+            CONVERT(varchar, i.ASDate, 103) AS ASDate,
+            i.Isapproved
         FROM mas_indentfacility i
         LEFT OUTER JOIN DMEFACHead h ON h.headid = i.BUDGETID
         INNER JOIN mas_financial_year f ON f.financial_year_id = i.financial_year_id
@@ -511,7 +512,8 @@ ORDER BY a.entrydate DESC, a.indentid DESC";
                                 BudgetName = reader["BudgetName"] == DBNull.Value ? string.Empty : reader["BudgetName"].ToString(),
                                 DispatchNo = reader["DispatchNo"] == DBNull.Value ? null : reader["DispatchNo"].ToString(),
                                 ASLetterNo = reader["ASLetterNo"] == DBNull.Value ? null : reader["ASLetterNo"].ToString(),
-                                ASDate = reader["ASDate"] == DBNull.Value ? null : reader["ASDate"].ToString()
+                                ASDate = reader["ASDate"] == DBNull.Value ? null : reader["ASDate"].ToString(),
+                                IsApproved = reader["Isapproved"] == DBNull.Value ? null : reader["Isapproved"].ToString()?.Trim()
                             };
 
                             return Ok(dto);
@@ -790,6 +792,16 @@ ORDER BY a.entrydate DESC, a.indentid DESC";
             else
             {
                 return BadRequest(new { message = "Please Select Document to Upload." });
+            }
+
+            // Freeze once: a second call would replace the letter and add another approval record
+            using (SqlConnection check = new SqlConnection(_connectionString))
+            using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM mas_indentfacility WHERE indentid = @Id AND Isapproved = 'Y'", check))
+            {
+                cmd.Parameters.AddWithValue("@Id", request.IndentId);
+                await check.OpenAsync();
+                if (Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0)
+                    return BadRequest(new { message = "This indent is already frozen and sent to CGMSC" });
             }
 
             if (everyThingOkForUpload == true)
