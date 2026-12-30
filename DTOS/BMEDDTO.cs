@@ -24,12 +24,12 @@ namespace EMISAPIS.DTOS
     }
     public class SupplierCreateDTO
     {
-        [Required(ErrorMessage = "Please insert Supplier Name.")]
-        [MaxLength(100, ErrorMessage = "The limit of Supplier name is 100 characters.")]
+        [Required(ErrorMessage = "Please insert Company Name.")]
+        [MaxLength(100, ErrorMessage = "The limit of Company name is 100 characters.")]
         public string SupplierName { get; set; }
 
-        [Required(ErrorMessage = "Please insert Contact Person Name.")]
-        [MaxLength(100, ErrorMessage = "The limit of Contact person name is 100 characters.")]
+        [Required(ErrorMessage = "Please insert Supplier Name.")]
+        [MaxLength(100, ErrorMessage = "The limit of Supplier name is 100 characters.")]
         public string ContactPersonName { get; set; }
 
         [Required(ErrorMessage = "Please insert Contact Person Number.")]
@@ -50,10 +50,10 @@ namespace EMISAPIS.DTOS
 
         // Optional fields
         [MaxLength(11, ErrorMessage = "The limit of Phone No is 11 digits.")]
-        public string PhnNo { get; set; }
+        public string? PhnNo { get; set; }
 
         [MaxLength(15, ErrorMessage = "The limit of Tin No is 15 characters.")]
-        public string TinNo { get; set; }
+        public string? TinNo { get; set; }
 
         [Required(ErrorMessage = "Please insert Address.")]
         [MaxLength(500, ErrorMessage = "The limit of Address is 500 characters.")]
@@ -77,12 +77,12 @@ namespace EMISAPIS.DTOS
         [Required(ErrorMessage = "Supplier ID is required.")]
         public int SupplierId { get; set; } // Update के लिए ID ज़रूरी है
 
-        [Required(ErrorMessage = "Please insert Supplier Name.")]
-        [MaxLength(100, ErrorMessage = "The limit of Supplier name is 100 characters.")]
+        [Required(ErrorMessage = "Please insert Company Name.")]
+        [MaxLength(100, ErrorMessage = "The limit of Company name is 100 characters.")]
         public string SupplierName { get; set; }
 
-        [Required(ErrorMessage = "Please insert Contact Person Name.")]
-        [MaxLength(100, ErrorMessage = "The limit of Contact person name is 100 characters.")]
+        [Required(ErrorMessage = "Please insert Supplier Name.")]
+        [MaxLength(100, ErrorMessage = "The limit of Supplier name is 100 characters.")]
         public string ContactPersonName { get; set; }
 
         [Required(ErrorMessage = "Please insert Contact Person Number.")]
@@ -104,10 +104,10 @@ namespace EMISAPIS.DTOS
 
         // Optional fields (कोई [Required] नहीं)
         [MaxLength(11, ErrorMessage = "The limit of Phone No is 11 digits.")]
-        public string PhnNo { get; set; }
+        public string? PhnNo { get; set; }
 
         [MaxLength(15, ErrorMessage = "The limit of Tin No is 15 characters.")]
-        public string TinNo { get; set; }
+        public string? TinNo { get; set; }
 
         [Required(ErrorMessage = "Please insert Address.")]
         [MaxLength(500, ErrorMessage = "The limit of Address is 500 characters.")]
@@ -135,6 +135,7 @@ namespace EMISAPIS.DTOS
         public string TenderNo { get; set; }
         public string Category { get; set; }
         public int? CategoryId { get; set; }
+        public bool HasFile { get; set; }
     }
 
     public class EquipmentCreateDTO

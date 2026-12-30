@@ -744,15 +744,15 @@ namespace EMISAPIS.Controllers
 
         private static string? ValidateSupplier(SupplierAddRequest req)
         {
-            if (string.IsNullOrWhiteSpace(req.Name)) return "Please insert Supplier Name.";
-            if (string.IsNullOrWhiteSpace(req.ContactPersonName)) return "Please insert Contact Person Name.";
+            if (string.IsNullOrWhiteSpace(req.Name)) return "Please insert Company Name.";
+            if (string.IsNullOrWhiteSpace(req.ContactPersonName)) return "Please insert Supplier Name.";
             if (string.IsNullOrWhiteSpace(req.ContactPersonNumber)) return "Please insert Contact Person Number.";
             if (string.IsNullOrWhiteSpace(req.MobileNo)) return "Please insert Mobile Number.";
             if (string.IsNullOrWhiteSpace(req.EmailId)) return "Please insert Email Id.";
             if (string.IsNullOrWhiteSpace(req.GSTNo)) return "Please insert GST No.";
             if (string.IsNullOrWhiteSpace(req.Address)) return "Please insert Address";
-            if (req.Name.Length > 100) return "The limit of Supplier name is 100 character";
-            if (req.ContactPersonName.Length > 100) return "The limit of Contact person name is 100 characters";
+            if (req.Name.Length > 100) return "The limit of Company name is 100 characters";
+            if (req.ContactPersonName.Length > 100) return "The limit of Supplier name is 100 characters";
             if (req.MobileNo.Length != 10) return "The limit of Mobile Number is 10 digits";
             if (req.EmailId.Length > 50) return "The limit of Email Id is 50 characters";
             if (req.GSTNo.Length > 15) return "The limit of GST No is 15 characters";

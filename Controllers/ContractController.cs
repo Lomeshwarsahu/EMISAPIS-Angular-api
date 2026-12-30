@@ -1599,7 +1599,7 @@ order by p.AIDDATE desc";
         }
 
         [HttpGet("get-tenders")]
-        public IActionResult GetTenders(string yearId, string status, string searchType, string searchText)
+        public IActionResult GetTenders(string? yearId, string? status, string? searchType, string? searchText)
         {
             List<TenderDto> list = new List<TenderDto>();
 

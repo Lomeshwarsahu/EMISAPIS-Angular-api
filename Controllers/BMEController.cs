@@ -436,7 +436,8 @@ order by dbo.GetTenderNo(m.item_id) desc";
         where GETDATE() between ac.contract_date and ac.contract_end_date
     ) rc on rc.item_id = m.item_id
 )
-select *, COUNT(*) OVER () as total_count
+select *, COUNT(*) OVER () as total_count,
+    case when exists (select 1 from masitems_upload u where u.item_id = base.item_id) then 1 else 0 end as has_file
 from base
 where (@Search = '' or item_code_as_per_tender like @Like or item_name like @Like or tender_no like @Like or category like @Like)
 order by " + orderCol + " " + orderDir + @", item_id " + orderDir + @"
@@ -474,7 +475,8 @@ offset @Skip rows fetch next @Take rows only";
                             Percentage = reader["percentage"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(reader["percentage"]),
                             TenderNo = reader["tender_no"] == DBNull.Value ? null : reader["tender_no"].ToString(),
                             Category = reader["category"] == DBNull.Value ? null : reader["category"].ToString(),
-                            CategoryId = reader["categoryid"] == DBNull.Value ? (int?)null : Convert.ToInt32(reader["categoryid"])
+                            CategoryId = reader["categoryid"] == DBNull.Value ? (int?)null : Convert.ToInt32(reader["categoryid"]),
+                            HasFile = Convert.ToInt32(reader["has_file"]) == 1
                         });
                     }
                 }
@@ -482,6 +484,80 @@ offset @Skip rows fetch next @Take rows only";
 
             // A page past the end returns no rows; total is still reported by the next valid page.
             return Ok(new { Total = total, Page = page, PageSize = pageSize, Items = list });
+        }
+
+        // Add New Items grid, Edit: the item's own values. The grid shows the RC rate when an RC is valid,
+        // so the form cannot be filled from the row.
+        [HttpGet("GetEquipment/{id:int}")]
+        public async Task<IActionResult> GetEquipment(int id)
+        {
+            using var con = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+            await con.OpenAsync();
+            using var cmd = new SqlCommand(@"SELECT item_name, item_code_as_per_tender, estimated_cost, preventive_period,
+                amc, warrenty, installation, preventive_maintanence, categoryId FROM masitems WHERE item_id = @Id", con);
+            cmd.Parameters.AddWithValue("@Id", id);
+            using var r = await cmd.ExecuteReaderAsync();
+            if (!await r.ReadAsync())
+                return NotFound(new { message = "Item not found." });
+
+            string Flag(string col) => r[col]?.ToString()?.Trim() == "t" ? "t" : "f";
+            return Ok(new
+            {
+                ItemCode = r["item_code_as_per_tender"]?.ToString(),
+                ItemName = r["item_name"]?.ToString(),
+                Price = r["estimated_cost"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(r["estimated_cost"]),
+                PreventivePeriod = int.TryParse(r["preventive_period"]?.ToString(), out var period) ? period : (int?)null,
+                AMC = Flag("amc"),
+                Warranty = Flag("warrenty"),
+                Installation = Flag("installation"),
+                PrevMaint = Flag("preventive_maintanence"),
+                CategoryId = r["categoryId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["categoryId"])
+            });
+        }
+
+        [HttpPost("UpdateEquipment/{id:int}")]
+        public async Task<IActionResult> UpdateEquipment(int id, [FromBody] EquipmentCreateDTO dto)
+        {
+            try
+            {
+                using var con = new SqlConnection(_config.GetConnectionString("DefaultConnection"));
+                await con.OpenAsync();
+
+                // Only a changed code is checked: some old items already share a code and must stay editable.
+                using (var check = new SqlCommand(@"SELECT COUNT(1) FROM masitems
+                    WHERE item_code_as_per_tender = @ItemCode AND item_id <> @Id
+                      AND NOT EXISTS (SELECT 1 FROM masitems WHERE item_id = @Id AND item_code_as_per_tender = @ItemCode)", con))
+                {
+                    check.Parameters.AddWithValue("@ItemCode", dto.ItemCode.Trim());
+                    check.Parameters.AddWithValue("@Id", id);
+                    if (Convert.ToInt32(await check.ExecuteScalarAsync()) > 0)
+                        return BadRequest(new { message = $"Already Exist Code: {dto.ItemCode}" });
+                }
+
+                using var cmd = new SqlCommand(@"UPDATE masitems SET item_name = @ItemName, item_code_as_per_tender = @ItemCode,
+                    estimated_cost = @EstimatedCost, preventive_period = @PreventivePeriod, amc = @AMC, warrenty = @Warranty,
+                    installation = @Installation, preventive_maintanence = @PrevMaint, categoryId = @CategoryId
+                    WHERE item_id = @Id", con);
+                static string Flag(string? v) => v == "t" ? "t" : "f";
+                cmd.Parameters.AddWithValue("@Id", id);
+                cmd.Parameters.AddWithValue("@ItemName", dto.ItemName.Trim());
+                cmd.Parameters.AddWithValue("@ItemCode", dto.ItemCode.Trim());
+                cmd.Parameters.AddWithValue("@EstimatedCost", (object?)dto.Price ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@PreventivePeriod", dto.PreventivePeriod ?? 0);
+                cmd.Parameters.AddWithValue("@AMC", Flag(dto.AMC));
+                cmd.Parameters.AddWithValue("@Warranty", Flag(dto.Warranty));
+                cmd.Parameters.AddWithValue("@Installation", Flag(dto.Installation));
+                cmd.Parameters.AddWithValue("@PrevMaint", Flag(dto.PrevMaint));
+                cmd.Parameters.AddWithValue("@CategoryId", dto.CategoryId);
+
+                return await cmd.ExecuteNonQueryAsync() > 0
+                    ? Ok(new { message = $"Item {dto.ItemCode} updated successfully." })
+                    : NotFound(new { message = "Item not found." });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "An error occurred while updating the item.", error = ex.Message });
+            }
         }
 
         [HttpPost("CreateEquipment")]
